@@ -10,8 +10,6 @@ fun interface Subscription {
     fun cancel()
 }
 
-val Subscription.None: Subscription = Subscription { }
-
 interface PluginContext {
     val pluginId: String
     fun registerTool(spec: ToolSpec, executor: ToolExecutor)

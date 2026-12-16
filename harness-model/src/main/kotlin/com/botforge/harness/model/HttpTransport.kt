@@ -4,6 +4,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.FlowCollector
+import com.botforge.harness.core.HarnessJson
 import kotlinx.serialization.json.JsonObject
 import java.io.BufferedReader
 import java.io.IOException
@@ -13,7 +14,7 @@ import java.net.HttpURLConnection
 import java.net.URL
 import java.nio.charset.StandardCharsets
 
-internal class HttpTransport(
+class HttpTransport(
     private val timeoutMs: Long = 30_000L,
 ) {
 
@@ -93,7 +94,7 @@ internal class HttpTransport(
     }
 }
 
-internal data class SsePayload(val data: String, val eventName: String)
+data class SsePayload(val data: String, val eventName: String)
 
 internal class SseStreamParser(
     private val onPayload: suspend (SsePayload) -> Boolean,
@@ -134,7 +135,7 @@ internal class SseStreamParser(
     }
 }
 
-internal class BaseProvider(
+open class BaseProvider(
     protected val baseUrl: String,
     protected val apiKey: String,
     protected val extraHeaders: Map<String, String>,

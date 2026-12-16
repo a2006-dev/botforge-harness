@@ -284,7 +284,7 @@ class DefaultPluginManager(
         )
 
     private fun resolvePlugin(record: PluginRecord): Plugin? {
-        runCatching { registryFactory(record.manifest, record.directory) }
+        return runCatching { registryFactory(record.manifest, record.directory) }
             .onFailure { error -> log("plugin ${record.manifest.id} registry factory threw", error) }
             .getOrNull()
             ?.takeIf { it.id == record.manifest.id }

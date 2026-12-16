@@ -9,8 +9,8 @@ import java.nio.file.Files
 import java.nio.file.Path
 import java.nio.file.StandardCopyOption
 import java.security.MessageDigest
-import java.util.concurrent.CancellationException
 import java.util.zip.ZipInputStream
+import kotlinx.coroutines.CancellationException
 
 class PluginInstaller(
     private val pluginsRoot: Path,
@@ -61,7 +61,12 @@ class PluginInstaller(
         } catch (error: Exception) {
             return MarketInstallResult.Failed(id, "安装失败: ${describe(error)}")
         } finally {
-            runCatching { deleteRecursively(tempDir) }
+            try {
+                deleteRecursively(tempDir)
+            } catch (error: CancellationException) {
+                throw error
+            } catch (_: Exception) {
+            }
         }
     }
 
@@ -72,7 +77,13 @@ class PluginInstaller(
         if (!Files.isDirectory(dir)) return false
         val configFile = dir.resolve(configFileName)
         val config = if (keepConfig && Files.isRegularFile(configFile)) {
-            runCatching { Files.readAllBytes(configFile) }.getOrNull()
+            try {
+                Files.readAllBytes(configFile)
+            } catch (error: CancellationException) {
+                throw error
+            } catch (_: Exception) {
+                null
+            }
         } else {
             null
         }
@@ -80,13 +91,16 @@ class PluginInstaller(
             deleteRecursively(dir)
         } catch (error: CancellationException) {
             throw error
-        } catch (error: Exception) {
+        } catch (_: Exception) {
             return false
         }
         if (keepConfig) {
-            runCatching {
+            try {
                 Files.createDirectories(dir)
                 if (config != null) Files.write(dir.resolve(configFileName), config)
+            } catch (error: CancellationException) {
+                throw error
+            } catch (_: Exception) {
             }
         }
         return true
@@ -95,13 +109,16 @@ class PluginInstaller(
     fun installed(): List<String> {
         if (!Files.isDirectory(pluginsRoot)) return emptyList()
         val names = mutableListOf<String>()
-        Files.newDirectoryStream(pluginsRoot).use { stream ->
+        val stream = Files.newDirectoryStream(pluginsRoot)
+        try {
             for (dir in stream) {
                 val name = dir.fileName.toString()
                 if (name.startsWith(".")) continue
                 if (!Files.isDirectory(dir)) continue
                 if (Files.isRegularFile(dir.resolve(PluginDirectoryScanner.manifestFileName))) names += name
             }
+        } finally {
+            stream.close()
         }
         return names.sorted()
     }
@@ -116,9 +133,10 @@ class PluginInstaller(
 
     private fun extractZip(bytes: ByteArray, tempDir: Path) {
         val root = tempDir.toAbsolutePath().normalize()
-        ZipInputStream(ByteArrayInputStream(bytes)).use { zip ->
-            while (true) {
-                val entry = zip.nextEntry ?: break
+        val zip = ZipInputStream(ByteArrayInputStream(bytes))
+        try {
+            var entry = zip.nextEntry
+            while (entry != null) {
                 val dest = root.resolve(entry.name).normalize()
                 if (!dest.startsWith(root)) throw IOException("zip 包含非法路径: ${entry.name}")
                 if (entry.isDirectory) {
@@ -128,7 +146,10 @@ class PluginInstaller(
                     Files.copy(zip, dest, StandardCopyOption.REPLACE_EXISTING)
                 }
                 zip.closeEntry()
+                entry = zip.nextEntry
             }
+        } finally {
+            zip.close()
         }
     }
 
@@ -136,10 +157,13 @@ class PluginInstaller(
         val rootManifest = dir.resolve(PluginDirectoryScanner.manifestFileName)
         if (Files.isRegularFile(rootManifest)) return rootManifest
         val topLevel = mutableListOf<Path>()
-        Files.newDirectoryStream(dir).use { stream ->
+        val stream = Files.newDirectoryStream(dir)
+        try {
             for (path in stream) {
-                if (Files.isDirectory(path)) topLevel += path
+                if (Files.isDirectory(path)) topLevel.add(path)
             }
+        } finally {
+            stream.close()
         }
         if (topLevel.size != 1) return null
         val nested = topLevel[0].resolve(PluginDirectoryScanner.manifestFileName)
@@ -148,17 +172,25 @@ class PluginInstaller(
 
     private fun replaceDirectory(source: Path, target: Path) {
         target.parent?.let { Files.createDirectories(it) }
-        val existingConfig = if (Files.isRegularFile(target.resolve(configFileName))) {
-            runCatching { Files.readAllBytes(target.resolve(configFileName)) }.getOrNull()
+        val configTarget = target.resolve(configFileName)
+        val existingConfig = if (Files.isRegularFile(configTarget)) {
+            try {
+                Files.readAllBytes(configTarget)
+            } catch (error: CancellationException) {
+                throw error
+            } catch (_: Exception) {
+                null
+            }
         } else {
             null
         }
-        var backup: Path? = null
-        if (Files.exists(target)) {
-            val backupPath = target.resolveSibling(".bak-${target.fileName}-${clock()}")
-            deleteRecursively(backupPath)
-            movePath(target, backupPath)
-            backup = backupPath
+        val backup: Path? = if (Files.exists(target)) {
+            val path = target.resolveSibling(".bak-${target.fileName}-${clock()}")
+            deleteRecursively(path)
+            movePath(target, path)
+            path
+        } else {
+            null
         }
         try {
             movePath(source, target)
@@ -166,14 +198,31 @@ class PluginInstaller(
             throw error
         } catch (error: Exception) {
             if (backup != null && Files.exists(backup) && !Files.exists(target)) {
-                runCatching { movePath(backup, target) }
+                try {
+                    movePath(backup, target)
+                } catch (restore: CancellationException) {
+                    throw restore
+                } catch (_: Exception) {
+                }
             }
             throw error
         }
         if (existingConfig != null) {
-            runCatching { Files.write(target.resolve(configFileName), existingConfig) }
+            try {
+                Files.write(configTarget, existingConfig)
+            } catch (error: CancellationException) {
+                throw error
+            } catch (_: Exception) {
+            }
         }
-        if (backup != null) runCatching { deleteRecursively(backup) }
+        if (backup != null) {
+            try {
+                deleteRecursively(backup)
+            } catch (error: CancellationException) {
+                throw error
+            } catch (_: Exception) {
+            }
+        }
     }
 
     private fun movePath(from: Path, to: Path) {
@@ -187,7 +236,12 @@ class PluginInstaller(
     private fun deleteRecursively(path: Path) {
         if (!Files.exists(path)) return
         val paths = mutableListOf<Path>()
-        Files.walk(path).use { stream -> stream.forEach { paths += it } }
+        val stream = Files.walk(path)
+        try {
+            stream.forEach { paths.add(it) }
+        } finally {
+            stream.close()
+        }
         paths.sortByDescending { it.nameCount }
         paths.forEach { Files.deleteIfExists(it) }
     }

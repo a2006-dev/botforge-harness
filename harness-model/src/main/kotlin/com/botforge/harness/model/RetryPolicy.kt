@@ -3,7 +3,7 @@ package com.botforge.harness.model
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
 
-internal class RetryPolicy(
+class RetryPolicy(
     private val maxRetries: Int = DEFAULT_MAX_RETRIES,
     private val isRetryable: (Throwable) -> Boolean = ::isRetryableError,
 ) {

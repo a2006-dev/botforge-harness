@@ -27,7 +27,7 @@ object PluginDirectoryScanner {
             return skipped(directory, manifestPath, "$manifestFileName not found")
         }
         val text = runCatching { Files.readString(manifestPath) }.getOrElse { error ->
-            return skipped(directory, manifestPath, "cannot read $manifestFileName: $describe(error)")
+            return skipped(directory, manifestPath, "cannot read $manifestFileName: ${describe(error)}")
         }
         val manifest = try {
             PluginManifest.parse(text)
