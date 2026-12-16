@@ -11,28 +11,36 @@ class DefaultToolResultPruner(
         val chars = content.codePointCount(0, content.length)
         if (budgetChars <= 0 || chars <= budgetChars) return content
         if (chars <= 1) return content
+        if (budgetChars <= marker(0).length) return takeHeadCodePoints(content, budgetChars)
 
-        val markerLength = marker(0).length
-        if (budgetChars <= markerLength) return takeHeadCodePoints(content, budgetChars)
+        var headCount = minOf(defaultHeadChars, (budgetChars - marker(chars).length) / 2)
+        var tailCount = minOf(defaultTailChars, budgetChars - marker(chars).length - headCount)
+        var placed = headCount + tailCount
+        if (placed <= 0) return takeHeadCodePoints(content, budgetChars)
 
-        val available = budgetChars - markerLength
-        val headCount = minOf(defaultHeadChars, available / 2)
-        val tailCount = minOf(defaultTailChars, available - headCount)
-        val head = takeHeadCodePoints(content, headCount)
-        val tail = takeTailCodePoints(content, tailCount)
-        val omitted = chars - head.codePointCount(0, head.length) - tail.codePointCount(0, tail.length)
-        if (omitted <= 0) return content
-        val markerText = marker(omitted)
-        if (head.length + markerText.length + tail.length > budgetChars) {
-            val overflow = head.length + markerText.length + tail.length - budgetChars
-            val trimmedTail = dropLastCodePoints(tail, overflow)
-            val trimmedOmitted = omitted + (tail.codePointCount(0, tail.length) - trimmedTail.codePointCount(0, trimmedTail.length))
-            return head + marker(trimmedOmitted) + trimmedTail
+        var omitted = chars - placed
+        var result = render(content, headCount, tailCount, omitted)
+        var overflow = result.length - budgetChars
+
+        while (overflow > 0 && placed > 0) {
+            val reduce = minOf(overflow, placed)
+            val fromTail = minOf(reduce, tailCount)
+            tailCount -= fromTail
+            val fromHead = reduce - fromTail
+            headCount -= fromHead
+            placed = headCount + tailCount
+            if (placed <= 0) return takeHeadCodePoints(content, budgetChars)
+            omitted = chars - placed
+            result = render(content, headCount, tailCount, omitted)
+            overflow = result.length - budgetChars
         }
-        return head + markerText + tail
+        return result
     }
 
     fun marker(omitted: Int): String = "[... $omitted 字符省略 ...]"
+
+    private fun render(content: String, headCount: Int, tailCount: Int, omitted: Int): String =
+        takeHeadCodePoints(content, headCount) + marker(omitted) + takeTailCodePoints(content, tailCount)
 
     private fun takeHeadCodePoints(text: String, count: Int): String {
         if (count <= 0) return ""
@@ -48,14 +56,6 @@ class DefaultToolResultPruner(
         if (count >= chars) return text
         val start = text.offsetByCodePoints(text.length, -count)
         return text.substring(start)
-    }
-
-    private fun dropLastCodePoints(text: String, count: Int): String {
-        if (count <= 0 || text.isEmpty()) return text
-        val chars = text.codePointCount(0, text.length)
-        val drop = minOf(count, chars)
-        val end = text.offsetByCodePoints(text.length, -drop)
-        return text.substring(0, end)
     }
 
     companion object {

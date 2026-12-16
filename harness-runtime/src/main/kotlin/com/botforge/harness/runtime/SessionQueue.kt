@@ -21,10 +21,11 @@ class DefaultSessionQueue(
 
     suspend fun poll(session: SessionKey): QueueTicket? = sessions[session]?.poll()
 
-    suspend fun discard(session: SessionKey, ticketId: String): Boolean {
-        val state = sessions[session] ?: return false
-        return state.discard(ticketId)
-    }
+    suspend fun discard(session: SessionKey, ticketId: String): Boolean =
+        sessions[session]?.discard(ticketId) ?: false
+
+    fun wasDropped(session: SessionKey, ticketId: String): Boolean =
+        sessions[session]?.isDropped(ticketId) ?: false
 
     private fun state(session: SessionKey): SessionState =
         sessions.computeIfAbsent(session) { SessionState(maxDepth) }
@@ -42,8 +43,8 @@ class DefaultSessionQueue(
                 position = tickets.size + 1,
             )
             if (tickets.size >= maxDepth) {
-                val dropped = tickets.removeFirst()
-                droppedIds.add(dropped.id)
+                val evicted = tickets.removeFirst()
+                droppedIds.add(evicted.id)
                 val notice = "前面还有 ${tickets.size} 条在排队，已丢弃最早的一条请求"
                 tickets.addLast(ticket.copy(position = tickets.size + 1))
                 return@withLock ticket.copy(
@@ -59,10 +60,15 @@ class DefaultSessionQueue(
         suspend fun poll(): QueueTicket? = lock.withLock { tickets.removeFirstOrNull() }
 
         suspend fun discard(ticketId: String): Boolean = lock.withLock {
-            tickets.firstOrNull { it.id == ticketId }?.let { tickets.remove(it) } != null
+            val target = tickets.firstOrNull { it.id == ticketId } ?: return@withLock false
+            tickets.remove(target)
+            droppedIds.add(ticketId)
+            true
         }
 
         fun snapshotDepth(): Int = tickets.size
+
+        fun isDropped(ticketId: String): Boolean = droppedIds.contains(ticketId)
     }
 }
 
