@@ -28,6 +28,7 @@ object HarnessRuntime {
         sessionQueue: DefaultSessionQueue,
         sessionManager: DefaultSessionManager,
         systemPromptBuilder: DefaultSystemPromptBuilder,
+        taskStore: TaskStore? = null,
         modelId: String = DefaultAgentRuntime.DEFAULT_MODEL_ID,
         temperature: Double? = null,
         maxOutputTokens: Int? = null,
@@ -55,6 +56,7 @@ object HarnessRuntime {
         modelId = modelId,
         temperature = temperature,
         maxOutputTokens = maxOutputTokens,
+        taskStore = taskStore,
     )
 
     fun scheduler(taskStore: TaskStore, runtimeProvider: () -> AgentRuntime): DefaultScheduler =

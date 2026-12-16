@@ -121,6 +121,7 @@ object HarnessAssembly {
                 sessionQueue = sessionQueue,
                 sessionManager = sessionManager,
                 systemPromptBuilder = systemPromptBuilder,
+                taskStore = config.taskStore,
                 modelId = config.modelId,
                 maxTurnsDefault = config.maxTurns,
                 toolTimeoutMs = config.toolTimeoutMs,

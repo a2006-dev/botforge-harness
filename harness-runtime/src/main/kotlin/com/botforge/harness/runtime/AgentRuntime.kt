@@ -19,13 +19,16 @@ import com.botforge.harness.core.PolicyEngine
 import com.botforge.harness.core.PolicyRequest
 import com.botforge.harness.core.PromptContext
 import com.botforge.harness.core.RunHandle
+import com.botforge.harness.core.RunRecord
 import com.botforge.harness.core.RunRequest
 import com.botforge.harness.core.RunResult
+import com.botforge.harness.core.RunState as CoreRunState
 import com.botforge.harness.core.SessionKey
 import com.botforge.harness.core.SessionManager
 import com.botforge.harness.core.SessionQueue
 import com.botforge.harness.core.SpillStore
 import com.botforge.harness.core.SystemPromptBuilder
+import com.botforge.harness.core.TaskStore
 import com.botforge.harness.core.TokenMeter
 import com.botforge.harness.core.ToolCall
 import com.botforge.harness.core.ToolContext
@@ -84,6 +87,7 @@ class DefaultAgentRuntime(
     private val modelId: String = DEFAULT_MODEL_ID,
     private val temperature: Double? = null,
     private val maxOutputTokens: Int? = null,
+    private val taskStore: TaskStore? = null,
 ) : AgentRuntime {
 
     private val runs = ConcurrentHashMap<String, RunState>()
@@ -96,10 +100,11 @@ class DefaultAgentRuntime(
         )
         val deferred = CompletableDeferred<RunResult>()
         val state = RunState(events = events)
+        val recorder = RunRecorder(request)
         val job = scope.launch(start = CoroutineStart.LAZY) {
             var cancellation: CancellationException? = null
             val outcome: RunResult = try {
-                drive(request, events)
+                drive(request, events, recorder)
             } catch (c: CancellationException) {
                 cancellation = c
                 RunResult.Cancelled(c.message ?: CANCELLED_REASON)
@@ -107,6 +112,14 @@ class DefaultAgentRuntime(
                 RunResult.Failed(error)
             }
             withContext(NonCancellable) {
+                recorder.finish(
+                    when (outcome) {
+                        is RunResult.Completed -> CoreRunState.COMPLETED
+                        is RunResult.Failed -> CoreRunState.FAILED
+                        is RunResult.Cancelled -> CoreRunState.CANCELLED
+                        is RunResult.RequiresApproval -> CoreRunState.AWAITING_APPROVAL
+                    }
+                )
                 events.emit(AgentEvent.RunFinished(request.runId, outcome))
                 deferred.complete(outcome)
                 runs.remove(request.runId, state)
@@ -140,11 +153,16 @@ class DefaultAgentRuntime(
     override fun observe(runId: String): Flow<AgentEvent> =
         runs[runId]?.events ?: emptyFlow<AgentEvent>()
 
-    private suspend fun drive(request: RunRequest, events: MutableSharedFlow<AgentEvent>): RunResult {
+    private suspend fun drive(
+        request: RunRequest,
+        events: MutableSharedFlow<AgentEvent>,
+        recorder: RunRecorder,
+    ): RunResult {
         val runId = request.runId
         val session = request.session
         val caller = request.input.sender
         events.emit(AgentEvent.RunStarted(runId, session))
+        recorder.start()
         memoryAdapter.appendUserMessage(session, request.input.text, request.input.messageId)
         val tools = toolRegistry.list()
         val maxTurns = if (request.maxTurns > 0) request.maxTurns else maxTurnsDefault
@@ -214,9 +232,11 @@ class DefaultAgentRuntime(
             memoryAdapter.appendAssistantMessage(session, text, idFactory())
             lastText = text
             if (toolCalls.isEmpty()) {
+                recorder.turn(turn, text)
                 events.emit(AgentEvent.MessageProduced(runId, text))
                 return RunResult.Completed(text)
             }
+            recorder.pending(turn, text, toolCalls)
             for (call in toolCalls) {
                 val key = call.name + ":" + call.arguments.toString()
                 val previous = executedCalls[key]
@@ -256,6 +276,7 @@ class DefaultAgentRuntime(
                 memoryAdapter.appendToolMessage(session, call.callId, rendered)
                 if (executed) executedCalls[key] = rendered
             }
+            recorder.batchDone(turn, text)
         }
         return RunResult.Completed(lastText)
     }
@@ -357,6 +378,70 @@ class DefaultAgentRuntime(
     ) {
         @Volatile
         var job: Job? = null
+    }
+
+    private inner class RunRecorder(private val request: RunRequest) {
+
+        private var record: RunRecord? = null
+        private var baseTurns: Int = 0
+
+        suspend fun start() {
+            val store = taskStore ?: return
+            val now = clock()
+            val created = RunRecord(
+                runId = request.runId,
+                session = request.session,
+                state = CoreRunState.RUNNING,
+                turns = 0,
+                lastMessage = null,
+                pendingToolCalls = emptyList(),
+                createdAt = now,
+                updatedAt = now,
+            )
+            if (runCatching { store.create(created) }.isSuccess) {
+                record = created
+                return
+            }
+            val existing = runCatching { store.get(request.runId) }.getOrNull()
+            record = existing
+            baseTurns = existing?.turns ?: 0
+        }
+
+        suspend fun turn(turns: Int, lastMessage: String?) {
+            persist { it.copy(turns = baseTurns + turns, lastMessage = lastMessage) }
+        }
+
+        suspend fun pending(turns: Int, lastMessage: String?, calls: List<ToolCall>) {
+            persist {
+                it.copy(
+                    turns = baseTurns + turns,
+                    lastMessage = lastMessage,
+                    pendingToolCalls = calls,
+                )
+            }
+        }
+
+        suspend fun batchDone(turns: Int, lastMessage: String?) {
+            persist {
+                it.copy(
+                    turns = baseTurns + turns,
+                    lastMessage = lastMessage,
+                    pendingToolCalls = emptyList(),
+                )
+            }
+        }
+
+        suspend fun finish(state: CoreRunState) {
+            persist { it.copy(state = state) }
+        }
+
+        private suspend fun persist(transform: (RunRecord) -> RunRecord) {
+            val store = taskStore ?: return
+            val existing = record ?: return
+            val next = transform(existing).copy(updatedAt = clock())
+            record = next
+            runCatching { store.update(next) }
+        }
     }
 
     private data class ToolOutcome(val result: ToolResult, val maxChars: Int)
