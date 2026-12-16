@@ -78,7 +78,7 @@ class DefaultSystemPromptBuilder(
     private fun rebuildFor(scope: String): Boolean = rebuildByScope[scope] == true
 
     init {
-        (initialSections ?: defaultSections(personaPrefix, personaSuffix, includeHarnessIdentity)).forEach { add(it) }
+        (initialSections ?: defaultSections(personaPrefix, personaSuffix, includeHarnessIdentity, toolOrder)).forEach { add(it) }
     }
 
     override fun add(section: PromptSection) {
@@ -193,24 +193,17 @@ class DefaultSystemPromptBuilder(
             .filter { it.text.isNotBlank() }
             .joinToString("\n\n") { it.text }
 
-    override fun snapshotText(ctx: PromptContext, scope: String? = null): String {
+    override fun snapshotText(ctx: PromptContext, scope: String?): String {
         if (!includeRuntimeContext) return ""
         val section = resolveSections(scope ?: GLOBAL_SCOPE).values.firstOrNull { it.order == SESSION_SECTION_ORDER }
         val rendered = section?.let { render(it, ctx) }?.takeIf { it.isNotBlank() }
         return rendered ?: defaultSnapshot(ctx)
     }
 
-    private fun orderedTools(ctx: PromptContext): List<ToolSpec> {
-        val order = toolOrder ?: return ctx.tools
-        val rest = order.indexOf("<unlisted-tools>")
-        val listed = order.filter { it != "<unlisted-tools>" }
-        val ordered = listed.mapNotNull { name -> ctx.tools.firstOrNull { it.name == name } }.toMutableList()
-        if (rest >= 0) {
-            val known = listed.toSet()
-            val unlisted = ctx.tools.filter { it.name !in known }
-            ordered.addAll(unlisted)
-        }
-        return ordered
+    private fun render(section: PromptSection, ctx: PromptContext): String {
+        val raw = section.text(ctx)
+        if (!section.interpolate) return raw
+        return interpolate(raw, ctx)
     }
 
     companion object {
@@ -222,15 +215,29 @@ class DefaultSystemPromptBuilder(
             personaPrefix: String = "",
             personaSuffix: String = "",
             includeHarnessIdentity: Boolean = true,
+            toolOrder: List<String>? = null,
         ): List<PromptSection> = listOf(
             PromptSection(NAME_IDENTITY, -1000, { if (includeHarnessIdentity) identityText() else "" }),
             PromptSection(NAME_PERSONA_PREFIX, 0, { personaPrefix.trim() }),
-            PromptSection(NAME_TOOLS, 100, { toolsText(it, orderedTools(it)) }),
+            PromptSection(NAME_TOOLS, 100, { toolsText(it, orderedTools(it, toolOrder)) }),
             PromptSection(NAME_SKILLS, 300, { skillsText(it) }),
             PromptSection(NAME_EXTRA, 400, { "" }),
             PromptSection(NAME_SESSION, SESSION_SECTION_ORDER, { sessionSnapshot(it) }),
             PromptSection(NAME_PERSONA_SUFFIX, 10200, { personaSuffix.trim() }),
         )
+
+        fun orderedTools(ctx: PromptContext, toolOrder: List<String>? = null): List<ToolSpec> {
+            val order = toolOrder ?: return ctx.tools
+            val rest = order.indexOf("<unlisted-tools>")
+            val listed = order.filter { it != "<unlisted-tools>" }
+            val ordered = listed.mapNotNull { name -> ctx.tools.firstOrNull { it.name == name } }.toMutableList()
+            if (rest >= 0) {
+                val known = listed.toSet()
+                val unlisted = ctx.tools.filter { it.name !in known }
+                ordered.addAll(unlisted)
+            }
+            return ordered
+        }
 
         const val NAME_IDENTITY: String = "identity"
         const val NAME_PERSONA_PREFIX: String = "persona:prefix"
