@@ -1,11 +1,13 @@
 package com.botforge.harness.runtime
 
+import com.botforge.harness.core.AgentRuntime
 import com.botforge.harness.core.ApprovalService
 import com.botforge.harness.core.DefaultSystemPromptBuilder
 import com.botforge.harness.core.MemoryAdapter
 import com.botforge.harness.core.ModelGateway
 import com.botforge.harness.core.PolicyEngine
 import com.botforge.harness.core.SpillStore
+import com.botforge.harness.core.TaskStore
 import com.botforge.harness.core.ToolRegistry
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -54,4 +56,7 @@ object HarnessRuntime {
         temperature = temperature,
         maxOutputTokens = maxOutputTokens,
     )
+
+    fun scheduler(taskStore: TaskStore, runtimeProvider: () -> AgentRuntime): DefaultScheduler =
+        DefaultScheduler(taskStore = taskStore, runtimeProvider = runtimeProvider)
 }
