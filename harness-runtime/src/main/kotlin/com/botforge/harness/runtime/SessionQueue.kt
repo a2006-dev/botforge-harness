@@ -27,6 +27,9 @@ class DefaultSessionQueue(
     fun wasDropped(session: SessionKey, ticketId: String): Boolean =
         sessions[session]?.isDropped(ticketId) ?: false
 
+    fun droppedReason(session: SessionKey, ticketId: String): String? =
+        sessions[session]?.droppedReason(ticketId)
+
     private fun state(session: SessionKey): SessionState =
         sessions.computeIfAbsent(session) { SessionState(maxDepth) }
 
@@ -34,6 +37,7 @@ class DefaultSessionQueue(
         private val lock = Mutex()
         private val tickets = ArrayDeque<QueueTicket>()
         private val droppedIds = LinkedHashSet<String>()
+        private val droppedReasons = LinkedHashMap<String, String>()
 
         suspend fun enqueue(session: SessionKey, request: RunRequest): QueueTicket = lock.withLock {
             val ticket = QueueTicket(
@@ -45,13 +49,9 @@ class DefaultSessionQueue(
             if (tickets.size >= maxDepth) {
                 val evicted = tickets.removeFirst()
                 droppedIds.add(evicted.id)
-                val notice = "前面还有 ${tickets.size} 条在排队，已丢弃最早的一条请求"
-                tickets.addLast(ticket.copy(position = tickets.size + 1))
-                return@withLock ticket.copy(
-                    position = tickets.size,
-                    dropped = true,
-                    droppedReason = notice,
-                )
+                droppedReasons[evicted.id] = "前面还有 ${tickets.size + 1} 条在排队，已丢弃最早的一条请求"
+                tickets.addLast(ticket)
+                return@withLock ticket.copy(position = tickets.size)
             }
             tickets.addLast(ticket)
             ticket
@@ -69,6 +69,8 @@ class DefaultSessionQueue(
         fun snapshotDepth(): Int = tickets.size
 
         fun isDropped(ticketId: String): Boolean = droppedIds.contains(ticketId)
+
+        fun droppedReason(ticketId: String): String? = droppedReasons[ticketId]
     }
 }
 
