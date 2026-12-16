@@ -1,0 +1,57 @@
+package com.botforge.harness.runtime
+
+import com.botforge.harness.core.ApprovalService
+import com.botforge.harness.core.DefaultSystemPromptBuilder
+import com.botforge.harness.core.MemoryAdapter
+import com.botforge.harness.core.ModelGateway
+import com.botforge.harness.core.PolicyEngine
+import com.botforge.harness.core.SpillStore
+import com.botforge.harness.core.ToolRegistry
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+
+object HarnessRuntime {
+
+    fun create(
+        modelGateway: ModelGateway,
+        toolRegistry: ToolRegistry,
+        policyEngine: PolicyEngine,
+        approvalService: ApprovalService,
+        memoryAdapter: MemoryAdapter,
+        spillStore: SpillStore,
+        contextManager: DefaultContextManager,
+        tokenMeter: DefaultTokenMeter,
+        resultPruner: DefaultToolResultPruner,
+        sessionQueue: DefaultSessionQueue,
+        sessionManager: DefaultSessionManager,
+        systemPromptBuilder: DefaultSystemPromptBuilder,
+        modelId: String = DefaultAgentRuntime.DEFAULT_MODEL_ID,
+        temperature: Double? = null,
+        maxOutputTokens: Int? = null,
+        maxTurnsDefault: Int = DefaultAgentRuntime.DEFAULT_MAX_TURNS,
+        toolTimeoutMs: Long = DefaultAgentRuntime.DEFAULT_TOOL_TIMEOUT_MS,
+        approvalTimeoutMs: Long = DefaultAgentRuntime.DEFAULT_APPROVAL_TIMEOUT_MS,
+        scope: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.IO),
+    ): DefaultAgentRuntime = DefaultAgentRuntime(
+        modelGateway = modelGateway,
+        toolRegistry = toolRegistry,
+        policyEngine = policyEngine,
+        approvalService = approvalService,
+        memoryAdapter = memoryAdapter,
+        contextManager = contextManager,
+        systemPromptBuilder = systemPromptBuilder,
+        tokenMeter = tokenMeter,
+        resultPruner = resultPruner,
+        spillStore = spillStore,
+        sessionQueue = sessionQueue,
+        sessionManager = sessionManager,
+        maxTurnsDefault = maxTurnsDefault,
+        toolTimeoutMs = toolTimeoutMs,
+        approvalTimeoutMs = approvalTimeoutMs,
+        scope = scope,
+        modelId = modelId,
+        temperature = temperature,
+        maxOutputTokens = maxOutputTokens,
+    )
+}

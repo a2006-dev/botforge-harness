@@ -1,0 +1,335 @@
+package com.botforge.harness.runtime
+
+import com.botforge.harness.core.AgentEvent
+import com.botforge.harness.core.AgentRuntime
+import com.botforge.harness.core.ApprovalRequest
+import com.botforge.harness.core.ApprovalService
+import com.botforge.harness.core.ChatMessage
+import com.botforge.harness.core.ContextManager
+import com.botforge.harness.core.ContextRequest
+import com.botforge.harness.core.ContextResult
+import com.botforge.harness.core.ContextStatus
+import com.botforge.harness.core.DEFAULT_MAX_RESULT_CHARS
+import com.botforge.harness.core.MemoryAdapter
+import com.botforge.harness.core.ModelGateway
+import com.botforge.harness.core.ModelRequest
+import com.botforge.harness.core.ModelStreamEvent
+import com.botforge.harness.core.PolicyDecision
+import com.botforge.harness.core.PolicyEngine
+import com.botforge.harness.core.PolicyRequest
+import com.botforge.harness.core.PromptContext
+import com.botforge.harness.core.RunHandle
+import com.botforge.harness.core.RunRequest
+import com.botforge.harness.core.RunResult
+import com.botforge.harness.core.SessionKey
+import com.botforge.harness.core.SessionManager
+import com.botforge.harness.core.SessionQueue
+import com.botforge.harness.core.SpillStore
+import com.botforge.harness.core.SystemPromptBuilder
+import com.botforge.harness.core.TokenMeter
+import com.botforge.harness.core.ToolCall
+import com.botforge.harness.core.ToolContext
+import com.botforge.harness.core.ToolExecutor
+import com.botforge.harness.core.ToolRegistry
+import com.botforge.harness.core.ToolResult
+import com.botforge.harness.core.ToolResultPruner
+import com.botforge.harness.core.Usage
+import com.botforge.harness.core.UserIdentity
+import com.botforge.harness.core.contentOrNull
+import com.botforge.harness.core.isTerminal
+import com.botforge.harness.core.rejectReason
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.TimeoutCancellationException
+import kotlinx.coroutines.channels.BufferOverflow
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.collect
+import kotlinx.coroutines.flow.emptyFlow
+import kotlinx.coroutines.flow.filter
+import kotlinx.coroutines.flow.firstOrNull
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeout
+import java.util.UUID
+import java.util.concurrent.ConcurrentHashMap
+
+class DefaultAgentRuntime(
+    private val modelGateway: ModelGateway,
+    private val toolRegistry: ToolRegistry,
+    private val policyEngine: PolicyEngine,
+    private val approvalService: ApprovalService,
+    private val memoryAdapter: MemoryAdapter,
+    private val contextManager: ContextManager,
+    private val systemPromptBuilder: SystemPromptBuilder,
+    private val tokenMeter: TokenMeter,
+    private val resultPruner: ToolResultPruner,
+    private val spillStore: SpillStore,
+    private val sessionQueue: SessionQueue,
+    private val sessionManager: SessionManager,
+    private val maxTurnsDefault: Int = DEFAULT_MAX_TURNS,
+    private val toolTimeoutMs: Long = DEFAULT_TOOL_TIMEOUT_MS,
+    private val approvalTimeoutMs: Long = DEFAULT_APPROVAL_TIMEOUT_MS,
+    private val clock: () -> Long = { System.currentTimeMillis() },
+    private val idFactory: () -> String = { UUID.randomUUID().toString() },
+    private val scope: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.IO),
+    private val modelId: String = DEFAULT_MODEL_ID,
+    private val temperature: Double? = null,
+    private val maxOutputTokens: Int? = null,
+) : AgentRuntime {
+
+    private val runs = ConcurrentHashMap<String, RunState>()
+
+    override fun run(request: RunRequest): RunHandle {
+        val events = MutableSharedFlow<AgentEvent>(
+            replay = 0,
+            extraBufferCapacity = EVENT_BUFFER_CAPACITY,
+            onBufferOverflow = BufferOverflow.SUSPEND,
+        )
+        val deferred = CompletableDeferred<RunResult>()
+        val state = RunState(events = events)
+        val job = scope.launch(start = CoroutineStart.LAZY) {
+            var cancellation: CancellationException? = null
+            val outcome: RunResult = try {
+                drive(request, events)
+            } catch (c: CancellationException) {
+                cancellation = c
+                RunResult.Cancelled(c.message ?: CANCELLED_REASON)
+            } catch (error: Throwable) {
+                RunResult.Failed(error)
+            }
+            withContext(NonCancellable) {
+                events.emit(AgentEvent.RunFinished(request.runId, outcome))
+                deferred.complete(outcome)
+                runs.remove(request.runId, state)
+            }
+            cancellation?.let { throw it }
+        }
+        state.job = job
+        runs[request.runId] = state
+        job.invokeOnCompletion { cause ->
+            if (!deferred.isCompleted) {
+                val outcome = when {
+                    cause == null -> RunResult.Cancelled(CANCELLED_REASON)
+                    cause is CancellationException -> RunResult.Cancelled(cause.message ?: CANCELLED_REASON)
+                    else -> RunResult.Failed(cause)
+                }
+                events.tryEmit(AgentEvent.RunFinished(request.runId, outcome))
+                deferred.complete(outcome)
+                runs.remove(request.runId, state)
+            }
+        }
+        job.start()
+        return DefaultRunHandle(request.runId, job, deferred)
+    }
+
+    override suspend fun cancel(runId: String): Boolean {
+        val state = runs[runId] ?: return false
+        state.job?.cancel()
+        return true
+    }
+
+    override fun observe(runId: String): Flow<AgentEvent> =
+        runs[runId]?.events ?: emptyFlow<AgentEvent>()
+
+    private suspend fun drive(request: RunRequest, events: MutableSharedFlow<AgentEvent>): RunResult {
+        val runId = request.runId
+        val session = request.session
+        val caller = request.input.sender
+        events.emit(AgentEvent.RunStarted(runId, session))
+        memoryAdapter.appendUserMessage(session, request.input.text, request.input.messageId)
+        val tools = toolRegistry.list()
+        val maxTurns = if (request.maxTurns > 0) request.maxTurns else maxTurnsDefault
+        var lastText = ""
+        var turn = 0
+        while (turn < maxTurns) {
+            turn += 1
+            val systemPrompt = request.systemPrompt ?: systemPromptBuilder.build(
+                PromptContext(
+                    session = session,
+                    caller = caller,
+                    tools = tools,
+                    skills = emptyList(),
+                    nowMillis = clock(),
+                )
+            )
+            val context = contextManager.buildContext(
+                ContextRequest(
+                    session = session,
+                    currentUserMessage = request.input.text,
+                    systemPrompt = systemPrompt,
+                    toolDefinitions = tools.map { it.name },
+                    modelContextWindow = 0,
+                )
+            )
+            if (context.status == ContextStatus.BUDGET_INSUFFICIENT) {
+                return RunResult.Failed(IllegalStateException(budgetRejection(context)))
+            }
+            val messages = buildMessages(systemPrompt, context)
+            val textBuffer = StringBuilder()
+            val toolCalls = mutableListOf<ToolCall>()
+            modelGateway.complete(
+                ModelRequest(
+                    modelId = modelId,
+                    messages = messages,
+                    tools = tools,
+                    temperature = temperature,
+                    maxOutputTokens = maxOutputTokens,
+                    stream = true,
+                )
+            ).collect { event ->
+                when (event) {
+                    is ModelStreamEvent.TextDelta -> {
+                        textBuffer.append(event.text)
+                        events.emit(AgentEvent.ModelDelta(runId, event.text))
+                    }
+                    is ModelStreamEvent.ToolCallComplete -> toolCalls.add(event.call)
+                    is ModelStreamEvent.Usage ->
+                        tokenMeter.recordUsage(runId, Usage(event.inputTokens, event.outputTokens))
+                    is ModelStreamEvent.ToolCallDelta -> Unit
+                    ModelStreamEvent.Done -> Unit
+                }
+            }
+            val text = textBuffer.toString()
+            memoryAdapter.appendAssistantMessage(session, text, idFactory())
+            lastText = text
+            if (toolCalls.isEmpty()) {
+                events.emit(AgentEvent.MessageProduced(runId, text))
+                return RunResult.Completed(text)
+            }
+            for (call in toolCalls) {
+                val outcome = runTool(call, request, events)
+                events.emit(AgentEvent.ToolFinished(runId, outcome.result))
+                val rendered = renderResult(outcome.result, outcome.maxChars)
+                memoryAdapter.appendToolMessage(session, call.callId, rendered)
+            }
+        }
+        return RunResult.Completed(lastText)
+    }
+
+    private suspend fun runTool(
+        call: ToolCall,
+        request: RunRequest,
+        events: MutableSharedFlow<AgentEvent>,
+    ): ToolOutcome {
+        val runId = request.runId
+        val session = request.session
+        val caller = request.input.sender
+        events.emit(AgentEvent.ToolRequested(runId, call))
+        val executor = toolRegistry.get(call.name)
+            ?: return ToolOutcome(
+                ToolResult.Failure(call.callId, "unknown tool: ${call.name}"),
+                DEFAULT_MAX_RESULT_CHARS,
+            )
+        val spec = executor.spec
+        val denial: String? = when (val decision = policyEngine.check(PolicyRequest(spec, call, caller, session))) {
+            PolicyDecision.Allow -> null
+            PolicyDecision.Deny -> "policy denied"
+            is PolicyDecision.Ask -> askApproval(decision.prompt, spec.name, session, events)
+        }
+        if (denial != null) {
+            return ToolOutcome(ToolResult.Denied(call.callId, denial), executor.maxResultChars)
+        }
+        val result = executeTool(executor, call, session, runId, caller)
+        return ToolOutcome(result, executor.maxResultChars)
+    }
+
+    private suspend fun askApproval(
+        prompt: String,
+        toolName: String,
+        session: SessionKey,
+        events: MutableSharedFlow<AgentEvent>,
+    ): String? {
+        val approval = ApprovalRequest(idFactory(), session, prompt, toolName)
+        events.emit(AgentEvent.ApprovalAsked(approval.id, toolName))
+        val outcome = approvalService.requestApproval(approval, approvalTimeoutMs)
+        events.emit(AgentEvent.ApprovalDecided(approval.id, toolName, outcome))
+        return if (outcome.isApproved) null else outcome.rejectReason()
+    }
+
+    private suspend fun executeTool(
+        executor: ToolExecutor,
+        call: ToolCall,
+        session: SessionKey,
+        runId: String,
+        caller: UserIdentity,
+    ): ToolResult {
+        val ctx = ToolContext(session = session, runId = runId, caller = caller)
+        return try {
+            val terminal = withTimeout(toolTimeoutMs) {
+                executor.execute(call, ctx).filter { it.isTerminal() }.firstOrNull()
+            }
+            terminal ?: ToolResult.Failure(call.callId, "tool produced no result")
+        } catch (timeout: TimeoutCancellationException) {
+            currentCoroutineContext().ensureActive()
+            ToolResult.Failure(call.callId, "tool timeout")
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (error: Throwable) {
+            ToolResult.Failure(call.callId, error.message ?: error.javaClass.simpleName)
+        }
+    }
+
+    private suspend fun renderResult(result: ToolResult, maxChars: Int): String {
+        val limit = if (maxChars > 0) maxChars else DEFAULT_MAX_RESULT_CHARS
+        val content = result.contentOrNull() ?: ""
+        val pruned = resultPruner.prune(content, limit)
+        if (pruned.length <= limit) return pruned
+        val path = try {
+            spillStore.spill(result.callId, content)
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (error: Throwable) {
+            null
+        }
+        return if (path == null) pruned else "$pruned\n完整内容在 $path，可用 read_file 工具读"
+    }
+
+    private fun buildMessages(systemPrompt: String, context: ContextResult): List<ChatMessage> {
+        val messages = mutableListOf<ChatMessage>()
+        if (systemPrompt.isNotBlank()) messages += ChatMessage.system(systemPrompt)
+        val contextText = if (context.renderedPrompt.isNotBlank()) context.renderedPrompt
+        else context.blocks.joinToString("\n\n") { it.text }
+        if (contextText.isNotBlank()) messages += ChatMessage.user(contextText)
+        return messages
+    }
+
+    private fun budgetRejection(context: ContextResult): String {
+        val percent = (context.contextUsage * 100).toInt()
+        return "上下文预算不足，本次请求被拒绝（当前用量约 $percent%）"
+    }
+
+    private class RunState(
+        val events: MutableSharedFlow<AgentEvent>,
+    ) {
+        @Volatile
+        var job: Job? = null
+    }
+
+    private data class ToolOutcome(val result: ToolResult, val maxChars: Int)
+
+    private class DefaultRunHandle(
+        override val runId: String,
+        override val job: Job,
+        private val result: CompletableDeferred<RunResult>,
+    ) : RunHandle {
+        override suspend fun await(): RunResult = result.await()
+    }
+
+    companion object {
+        const val DEFAULT_MODEL_ID: String = "default"
+        const val DEFAULT_MAX_TURNS: Int = 32
+        const val DEFAULT_TOOL_TIMEOUT_MS: Long = 30_000
+        const val DEFAULT_APPROVAL_TIMEOUT_MS: Long = 60_000
+        const val EVENT_BUFFER_CAPACITY: Int = 64
+        const val CANCELLED_REASON: String = "run cancelled"
+    }
+}
