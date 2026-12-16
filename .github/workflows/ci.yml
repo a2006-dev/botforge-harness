@@ -25,10 +25,12 @@ jobs:
           python3 - <<'PY'
           text = open('/tmp/build.log', errors='replace').read()
           lines = [l.rstrip() for l in text.splitlines() if l.strip()]
+          errs = [l for l in lines if l.startswith('e: ') or l.startswith('w: ')]
+          picked = errs[:80] if errs else lines[-60:]
           chunks = []
           cur = []
           size = 0
-          for l in lines:
+          for l in picked:
               cur.append(l)
               size += len(l) + 1
               if size > 1400:
@@ -37,7 +39,7 @@ jobs:
                   size = 0
           if cur:
               chunks.append('\n'.join(cur))
-          for chunk in chunks[-8:]:
+          for chunk in chunks[:12]:
               msg = chunk.replace('%', '%25').replace('\r', '').replace('\n', '%0A')
               print('::error::' + msg)
           PY

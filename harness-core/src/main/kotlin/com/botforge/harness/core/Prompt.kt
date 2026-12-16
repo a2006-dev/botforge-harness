@@ -25,7 +25,7 @@ sealed interface SystemWrite {
     val text: String
     val sectionName: String?
     data class Append(override val text: String, override val sectionName: String? = null, val notice: String? = null) : SystemWrite
-    data class Replace(override val text: String) : SystemWrite
+    data class Replace(override val text: String, override val sectionName: String? = null) : SystemWrite
     data class Retire(override val text: String, override val sectionName: String) : SystemWrite
 }
 
