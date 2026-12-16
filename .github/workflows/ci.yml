@@ -22,8 +22,23 @@ jobs:
           set +e
           gradle build --no-daemon --stacktrace --console=plain > /tmp/build.log 2>&1
           code=$?
-          tail -n 120 /tmp/build.log
-          grep -E "^(e: |FAILURE|> Task .* FAILED|Execution failed)" /tmp/build.log | head -n 40 | while IFS= read -r line; do
-            echo "::error::$line"
-          done
+          python3 - <<'PY'
+          text = open('/tmp/build.log', errors='replace').read()
+          lines = [l.rstrip() for l in text.splitlines() if l.strip()]
+          chunks = []
+          cur = []
+          size = 0
+          for l in lines:
+              cur.append(l)
+              size += len(l) + 1
+              if size > 1400:
+                  chunks.append('\n'.join(cur))
+                  cur = []
+                  size = 0
+          if cur:
+              chunks.append('\n'.join(cur))
+          for chunk in chunks[-8:]:
+              msg = chunk.replace('%', '%25').replace('\r', '').replace('\n', '%0A')
+              print('::error::' + msg)
+          PY
           exit $code
