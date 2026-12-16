@@ -12,6 +12,10 @@ object BuiltinTools {
 
     fun subagent(manager: SubagentManager): SubagentTool = SubagentTool(manager)
 
+    fun subagentList(manager: SubagentManager): SubagentListTool = SubagentListTool(manager)
+
+    fun subagentCancel(manager: SubagentManager): SubagentCancelTool = SubagentCancelTool(manager)
+
     fun registry(registry: ToolRegistry, baseDir: File): ToolRegistry {
         val tool = readFile(baseDir)
         registry.register(tool.spec, tool)
@@ -22,6 +26,10 @@ object BuiltinTools {
         registry(registry, baseDir)
         val tool = subagent(manager)
         registry.register(tool.spec, tool)
+        val list = subagentList(manager)
+        registry.register(list.spec, list)
+        val cancel = subagentCancel(manager)
+        registry.register(cancel.spec, cancel)
         return registry
     }
 
