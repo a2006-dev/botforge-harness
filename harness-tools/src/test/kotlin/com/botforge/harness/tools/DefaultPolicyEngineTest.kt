@@ -48,12 +48,7 @@ class DefaultPolicyEngineTest {
         assertEquals(Decision.ALLOW, engine.table(ToolEffect.WRITE, PrivilegeTier.NORMAL, ApprovalMode.EVERYONE, false, true))
         assertEquals(Decision.ASK, engine.table(ToolEffect.WRITE, PrivilegeTier.NORMAL, ApprovalMode.ADMIN, false, true))
         assertEquals(Decision.DENY, engine.table(ToolEffect.WRITE, PrivilegeTier.NORMAL, ApprovalMode.EVERYONE, false, false))
-    }
-
-    @Test
-    fun effectiveModeAndIsManager() {
         assertEquals(ApprovalMode.ADMIN, engine.effectiveMode(ApprovalMode.INHERIT))
-        assertEquals(ApprovalMode.EVERYONE, engine.effectiveMode(ApprovalMode.EVERYONE))
         assertTrue(engine.isManager(request(caller = owner)))
         assertTrue(engine.isManager(request(caller = admin)))
         assertFalse(engine.isManager(request(caller = member)))

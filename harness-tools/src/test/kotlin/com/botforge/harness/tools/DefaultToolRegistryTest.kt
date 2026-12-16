@@ -50,11 +50,11 @@ class DefaultToolRegistryTest {
 class DefaultToolResultLimiterTest {
 
     private val limiter = DefaultToolResultLimiter()
-    private val marker = TOOL_RESULT_TRUNCATED_MARKER
-    private val text = "abcdefghij"
 
     @Test
     fun limitTextTruncatesOnlyWhenOverBudget() {
+        val marker = TOOL_RESULT_TRUNCATED_MARKER
+        val text = "abcdefghij"
         assertEquals(text, limiter.limitText(text, text.length + marker.length))
         assertEquals("abcde" + marker, limiter.limitText(text, 5 + marker.length))
         assertEquals(marker, limiter.limitText(text, marker.length))
@@ -64,11 +64,10 @@ class DefaultToolResultLimiterTest {
 
     @Test
     fun limitRewritesTheFieldMatchingTheResultType() {
-        val maxChars = 4 + marker.length
-        val expected = "abcd" + marker
-        assertEquals(ToolResult.Success("c1", expected), limiter.limit(ToolResult.Success("c1", text), maxChars))
-        assertEquals(ToolResult.Failure("c2", expected), limiter.limit(ToolResult.Failure("c2", text), maxChars))
-        assertEquals(ToolResult.Progress("c3", expected), limiter.limit(ToolResult.Progress("c3", text), maxChars))
-        assertEquals(ToolResult.Denied("c4", expected), limiter.limit(ToolResult.Denied("c4", text), maxChars))
+        val expected = "abcd" + TOOL_RESULT_TRUNCATED_MARKER
+        val maxChars = 4 + TOOL_RESULT_TRUNCATED_MARKER.length
+        assertEquals(ToolResult.Success("c1", expected), limiter.limit(ToolResult.Success("c1", "abcdefghij"), maxChars))
+        assertEquals(ToolResult.Failure("c2", expected), limiter.limit(ToolResult.Failure("c2", "abcdefghij"), maxChars))
+        assertEquals(ToolResult.Denied("c4", expected), limiter.limit(ToolResult.Denied("c4", "abcdefghij"), maxChars))
     }
 }

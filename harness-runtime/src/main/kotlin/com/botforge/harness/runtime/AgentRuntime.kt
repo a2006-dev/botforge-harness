@@ -150,6 +150,10 @@ class DefaultAgentRuntime(
         val maxTurns = if (request.maxTurns > 0) request.maxTurns else maxTurnsDefault
         var lastText = ""
         var turn = 0
+        var emptyCorrections: Int = 0
+        var invalidArgumentCorrections: Int = 0
+        var duplicateCorrections: Int = 0
+        val executedCalls: MutableMap<String, String> = mutableMapOf<String, String>()
         while (turn < maxTurns) {
             turn += 1
             val systemPrompt = request.systemPrompt ?: systemPromptBuilder.build(
@@ -199,6 +203,14 @@ class DefaultAgentRuntime(
                 }
             }
             val text = textBuffer.toString()
+            if (text.isBlank() && toolCalls.isEmpty()) {
+                if (emptyCorrections >= MAX_CORRECTION_LIMIT) {
+                    return RunResult.Failed(IllegalStateException(EMPTY_RESPONSE_EXHAUSTED_REASON))
+                }
+                emptyCorrections += 1
+                memoryAdapter.appendUserMessage(session, EMPTY_RESPONSE_CORRECTION, idFactory())
+                continue
+            }
             memoryAdapter.appendAssistantMessage(session, text, idFactory())
             lastText = text
             if (toolCalls.isEmpty()) {
@@ -206,10 +218,43 @@ class DefaultAgentRuntime(
                 return RunResult.Completed(text)
             }
             for (call in toolCalls) {
-                val outcome = runTool(call, request, events)
+                val key = call.name + ":" + call.arguments.toString()
+                val previous = executedCalls[key]
+                var executed = true
+                val outcome: ToolOutcome = if (previous != null) {
+                    executed = false
+                    if (duplicateCorrections >= MAX_CORRECTION_LIMIT) {
+                        return RunResult.Failed(IllegalStateException(DUPLICATE_CALL_EXHAUSTED_REASON))
+                    }
+                    duplicateCorrections += 1
+                    ToolOutcome(
+                        ToolResult.Failure(call.callId, "刚才已经调过同样的参数，结果是: $previous"),
+                        DEFAULT_MAX_RESULT_CHARS,
+                    )
+                } else {
+                    val executor = toolRegistry.get(call.name)
+                    val validation = executor?.validate(call)
+                    if (validation != null && !validation.isOk) {
+                        executed = false
+                        if (invalidArgumentCorrections >= MAX_CORRECTION_LIMIT) {
+                            return RunResult.Failed(IllegalStateException(INVALID_ARGUMENT_EXHAUSTED_REASON))
+                        }
+                        invalidArgumentCorrections += 1
+                        ToolOutcome(
+                            ToolResult.Failure(
+                                call.callId,
+                                "参数错误: " + validation.errors.joinToString("; "),
+                            ),
+                            executor?.maxResultChars ?: DEFAULT_MAX_RESULT_CHARS,
+                        )
+                    } else {
+                        runTool(call, request, events)
+                    }
+                }
                 events.emit(AgentEvent.ToolFinished(runId, outcome.result))
                 val rendered = renderResult(outcome.result, outcome.maxChars)
                 memoryAdapter.appendToolMessage(session, call.callId, rendered)
+                if (executed) executedCalls[key] = rendered
             }
         }
         return RunResult.Completed(lastText)
@@ -331,5 +376,10 @@ class DefaultAgentRuntime(
         const val DEFAULT_APPROVAL_TIMEOUT_MS: Long = 60_000
         const val EVENT_BUFFER_CAPACITY: Int = 64
         const val CANCELLED_REASON: String = "run cancelled"
+        const val MAX_CORRECTION_LIMIT: Int = 2
+        const val EMPTY_RESPONSE_CORRECTION: String = "你刚才没有给出任何内容，请重试或用工具。"
+        const val EMPTY_RESPONSE_EXHAUSTED_REASON: String = "模型连续空响应次数超过上限"
+        const val INVALID_ARGUMENT_EXHAUSTED_REASON: String = "工具参数错误次数超过上限"
+        const val DUPLICATE_CALL_EXHAUSTED_REASON: String = "同一 run 内重复调用次数超过上限"
     }
 }
