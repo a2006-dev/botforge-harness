@@ -84,7 +84,7 @@ interface PluginContext {
     val pluginId: String
     fun registerTool(spec: ToolSpec, executor: ToolExecutor)
     fun registerSkill(skill: Skill)
-    fun onEvent(handler: (HarnessEvent) -> Unit): Subscription
+    fun onEvent(handler: (AgentEvent) -> Unit): Subscription
     fun <T : Any> service(type: Class<T>): T?     // 取已注册服务
     val config: JsonObject
 }
