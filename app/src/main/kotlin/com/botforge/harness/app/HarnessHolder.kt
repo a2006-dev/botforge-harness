@@ -1,0 +1,59 @@
+package com.botforge.harness.app
+
+import android.content.Context
+import com.botforge.harness.android.store.RunStoreSqlite
+import com.botforge.harness.core.ModelGateway
+import com.botforge.harness.core.ModelRequest
+import com.botforge.harness.core.ModelStreamEvent
+import com.botforge.harness.core.ToolRegistry
+import com.botforge.harness.runtime.DefaultAgentRuntime
+import com.botforge.harness.runtime.DefaultScheduler
+import com.botforge.harness.runtime.HarnessAssembly
+import com.botforge.harness.runtime.HarnessConfig
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.flow
+
+class HarnessHolder(context: Context) {
+
+    private val appContext: Context = context.applicationContext
+
+    val runStore: RunStoreSqlite = RunStoreSqlite(appContext)
+
+    private val assembledDelegate = lazy(LazyThreadSafetyMode.SYNCHRONIZED) {
+        HarnessAssembly.build(
+            HarnessConfig(
+                baseDir = appContext.filesDir.toPath(),
+                taskStore = runStore,
+                modelGateway = OfflineModelGateway(),
+            )
+        )
+    }
+
+    val runtime: DefaultAgentRuntime
+        get() = assembledDelegate.value.runtime
+
+    val scheduler: DefaultScheduler
+        get() = assembledDelegate.value.scheduler
+
+    val toolRegistry: ToolRegistry
+        get() = assembledDelegate.value.toolRegistry
+
+    fun close() {
+        if (assembledDelegate.isInitialized()) {
+            assembledDelegate.value.close()
+        }
+        runCatching { runStore.close() }
+    }
+}
+
+private class OfflineModelGateway : ModelGateway {
+
+    override fun complete(request: ModelRequest): Flow<ModelStreamEvent> = flow {
+        emit(ModelStreamEvent.TextDelta(OFFLINE_NOTICE))
+        emit(ModelStreamEvent.Done)
+    }
+
+    private companion object {
+        const val OFFLINE_NOTICE = "未配置模型提供方，Harness 以离线模式运行。"
+    }
+}
