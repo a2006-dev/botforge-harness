@@ -11,6 +11,8 @@ class HarnessApplication : Application() {
 
     override fun onCreate() {
         super.onCreate()
-        holder = HarnessHolder(this)
+        val harnessHolder = HarnessHolder(this)
+        holder = harnessHolder
+        harnessHolder.recover()
     }
 }

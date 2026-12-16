@@ -10,12 +10,23 @@ import com.botforge.harness.runtime.DefaultAgentRuntime
 import com.botforge.harness.runtime.DefaultScheduler
 import com.botforge.harness.runtime.HarnessAssembly
 import com.botforge.harness.runtime.HarnessConfig
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.launch
+import java.util.concurrent.atomic.AtomicBoolean
 
 class HarnessHolder(context: Context) {
 
     private val appContext: Context = context.applicationContext
+
+    private val recoveryScope: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+
+    private val recoveryStarted: AtomicBoolean = AtomicBoolean(false)
 
     val runStore: RunStoreSqlite = RunStoreSqlite(appContext)
 
@@ -38,7 +49,21 @@ class HarnessHolder(context: Context) {
     val toolRegistry: ToolRegistry
         get() = assembledDelegate.value.toolRegistry
 
+    fun recover() {
+        if (!recoveryStarted.compareAndSet(false, true)) return
+        recoveryScope.launch {
+            try {
+                scheduler.recover()
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (error: Throwable) {
+                return@launch
+            }
+        }
+    }
+
     fun close() {
+        recoveryScope.cancel()
         if (assembledDelegate.isInitialized()) {
             assembledDelegate.value.close()
         }
