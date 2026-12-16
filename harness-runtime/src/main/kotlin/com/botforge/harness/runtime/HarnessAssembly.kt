@@ -27,6 +27,7 @@ import com.botforge.harness.tools.DefaultApprovalService
 import com.botforge.harness.tools.DefaultPolicyEngine
 import com.botforge.harness.tools.DefaultSubagentManager
 import com.botforge.harness.tools.DefaultToolRegistry
+import com.botforge.harness.tools.SubagentDelivery
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -134,9 +135,10 @@ object HarnessAssembly {
             scope = scope,
         )
 
-        BuiltinTools.registryWith(toolRegistry, config.baseDir.toFile(), subagentManager)
-
         val runtime = createRuntime()
+        val delivery = SubagentDelivery(subagentManager, sessionQueue, runtime)
+        BuiltinTools.registryWith(toolRegistry, config.baseDir.toFile(), subagentManager, delivery)
+
         val scheduler = HarnessRuntime.scheduler(config.taskStore) { runtime }
         val pluginManager = config.pluginsDir?.let { pluginsRoot ->
             DefaultPluginManager(

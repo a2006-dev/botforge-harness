@@ -19,6 +19,7 @@ import kotlinx.serialization.json.JsonPrimitive
 
 class SubagentTool(
     private val manager: SubagentManager,
+    private val delivery: SubagentDelivery? = null,
 ) : ToolExecutor {
 
     override val spec: ToolSpec = ToolSpec(
@@ -53,7 +54,10 @@ class SubagentTool(
             when (val result = manager.spawn(request, ctx.session, ctx)) {
                 is SubagentResult.Completed -> ToolResult.Success(call.callId, result.output)
                 is SubagentResult.Failed -> ToolResult.Failure(call.callId, result.reason)
-                is SubagentResult.Running -> ToolResult.Success(call.callId, "subagent started: ${result.handle}")
+                is SubagentResult.Running -> {
+                    delivery?.start(listOf(result.handle))
+                    ToolResult.Success(call.callId, "subagent started: ${result.handle}")
+                }
             }
         } catch (cancelled: CancellationException) {
             throw cancelled

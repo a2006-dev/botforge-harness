@@ -10,7 +10,8 @@ object BuiltinTools {
 
     fun readFile(baseDir: String): ReadFileTool = ReadFileTool(File(baseDir))
 
-    fun subagent(manager: SubagentManager): SubagentTool = SubagentTool(manager)
+    fun subagent(manager: SubagentManager, delivery: SubagentDelivery? = null): SubagentTool =
+        SubagentTool(manager, delivery)
 
     fun subagentList(manager: SubagentManager): SubagentListTool = SubagentListTool(manager)
 
@@ -22,9 +23,14 @@ object BuiltinTools {
         return registry
     }
 
-    fun registryWith(registry: ToolRegistry, baseDir: File, manager: SubagentManager): ToolRegistry {
+    fun registryWith(
+        registry: ToolRegistry,
+        baseDir: File,
+        manager: SubagentManager,
+        delivery: SubagentDelivery? = null,
+    ): ToolRegistry {
         registry(registry, baseDir)
-        val tool = subagent(manager)
+        val tool = subagent(manager, delivery)
         registry.register(tool.spec, tool)
         val list = subagentList(manager)
         registry.register(list.spec, list)
