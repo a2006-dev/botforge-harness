@@ -6,6 +6,7 @@ import com.botforge.harness.core.DefaultSystemPromptBuilder
 import com.botforge.harness.core.MemoryAdapter
 import com.botforge.harness.core.ModelGateway
 import com.botforge.harness.core.PolicyEngine
+import com.botforge.harness.core.SkillRegistry
 import com.botforge.harness.core.SpillStore
 import com.botforge.harness.core.TaskStore
 import com.botforge.harness.core.ToolRegistry
@@ -28,6 +29,7 @@ object HarnessRuntime {
         sessionQueue: DefaultSessionQueue,
         sessionManager: DefaultSessionManager,
         systemPromptBuilder: DefaultSystemPromptBuilder,
+        skillRegistry: SkillRegistry? = null,
         taskStore: TaskStore? = null,
         modelId: String = DefaultAgentRuntime.DEFAULT_MODEL_ID,
         temperature: Double? = null,
@@ -44,6 +46,7 @@ object HarnessRuntime {
         memoryAdapter = memoryAdapter,
         contextManager = contextManager,
         systemPromptBuilder = systemPromptBuilder,
+        skillRegistry = skillRegistry,
         tokenMeter = tokenMeter,
         resultPruner = resultPruner,
         spillStore = spillStore,

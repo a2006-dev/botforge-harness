@@ -26,6 +26,8 @@ import com.botforge.harness.core.RunState as CoreRunState
 import com.botforge.harness.core.SessionKey
 import com.botforge.harness.core.SessionManager
 import com.botforge.harness.core.SessionQueue
+import com.botforge.harness.core.Skill
+import com.botforge.harness.core.SkillRegistry
 import com.botforge.harness.core.SpillStore
 import com.botforge.harness.core.SystemPromptBuilder
 import com.botforge.harness.core.TaskStore
@@ -73,6 +75,7 @@ class DefaultAgentRuntime(
     private val memoryAdapter: MemoryAdapter,
     private val contextManager: ContextManager,
     private val systemPromptBuilder: SystemPromptBuilder,
+    private val skillRegistry: SkillRegistry? = null,
     private val tokenMeter: TokenMeter,
     private val resultPruner: ToolResultPruner,
     private val spillStore: SpillStore,
@@ -165,6 +168,11 @@ class DefaultAgentRuntime(
         recorder.start()
         memoryAdapter.appendUserMessage(session, request.input.text, request.input.messageId)
         val tools = toolRegistry.list()
+        val skills: List<Skill> = try {
+            skillRegistry?.match(request.input.text) ?: emptyList()
+        } catch (error: Throwable) {
+            emptyList()
+        }
         val maxTurns = if (request.maxTurns > 0) request.maxTurns else maxTurnsDefault
         var lastText = ""
         var turn = 0
@@ -179,7 +187,7 @@ class DefaultAgentRuntime(
                     session = session,
                     caller = caller,
                     tools = tools,
-                    skills = emptyList(),
+                    skills = skills,
                     nowMillis = clock(),
                 )
             )
