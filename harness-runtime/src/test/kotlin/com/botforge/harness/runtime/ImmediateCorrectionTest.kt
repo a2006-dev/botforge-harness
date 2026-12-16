@@ -7,6 +7,7 @@ import com.botforge.harness.core.ChatType
 import com.botforge.harness.core.CompactionResult
 import com.botforge.harness.core.ContextRequest
 import com.botforge.harness.core.ContextResult
+import com.botforge.harness.core.DefaultSystemPromptBuilder
 import com.botforge.harness.core.InboundMessage
 import com.botforge.harness.core.JsonSchema
 import com.botforge.harness.core.MemoryAdapter
