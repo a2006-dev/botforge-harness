@@ -11,6 +11,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import rikka.shizuku.Shizuku
 import java.io.InputStream
+import java.lang.reflect.Method
 import java.util.concurrent.TimeUnit
 
 class ShizukuShellExecutor(
@@ -47,12 +48,25 @@ class ShizukuShellExecutor(
         }
     }
 
+    private fun newProcess(cmd: String): Process? {
+        val stringArrayClass: Class<*> = arrayOf<String>().javaClass
+        val method: Method = Shizuku::class.java.getDeclaredMethod(
+            NEW_PROCESS_NAME,
+            stringArrayClass,
+            stringArrayClass,
+            String::class.java,
+        )
+        method.isAccessible = true
+        val result = method.invoke(null, arrayOf("sh", "-c", cmd), null, null)
+        return result as? Process
+    }
+
     private fun runProcess(cmd: String, limitMs: Long): ShellResult {
         val process = try {
-            Shizuku.newProcess(arrayOf("sh", "-c", cmd), null, null)
+            newProcess(cmd)
         } catch (error: Throwable) {
             return ShellResult(false, "", error.message ?: "启动失败", -1)
-        }
+        } ?: return ShellResult(false, "", "启动失败", -1)
         val stdout = StringBuilder()
         val stderr = StringBuilder()
         val outThread = Thread { readInto(process.inputStream, stdout) }.apply {
@@ -64,7 +78,7 @@ class ShizukuShellExecutor(
             start()
         }
         return try {
-            val finished = process.waitForTimeout(limitMs, TimeUnit.MILLISECONDS)
+            val finished = waitForTimeout(process, limitMs)
             if (!finished) {
                 process.destroy()
                 outThread.join(2_000)
@@ -83,6 +97,17 @@ class ShizukuShellExecutor(
         }
     }
 
+    private fun waitForTimeout(process: Process, limitMs: Long): Boolean {
+        val timeoutMethod = runCatching {
+            process.javaClass.getMethod(WAIT_FOR_TIMEOUT_NAME, Long::class.javaPrimitiveType, TimeUnit::class.java)
+        }.getOrNull()
+        if (timeoutMethod != null) {
+            val waited = timeoutMethod.invoke(process, limitMs, TimeUnit.MILLISECONDS) as? Boolean
+            if (waited != null) return waited
+        }
+        return process.waitFor(limitMs, TimeUnit.MILLISECONDS)
+    }
+
     private fun readInto(stream: InputStream?, target: StringBuilder) {
         if (stream == null) return
         try {
@@ -99,6 +124,8 @@ class ShizukuShellExecutor(
     }
 
     private companion object {
+        const val NEW_PROCESS_NAME = "newProcess"
+        const val WAIT_FOR_TIMEOUT_NAME = "waitForTimeout"
         const val REASON_UNAVAILABLE = "未安装或未启动 Shizuku"
         const val REASON_GRANTED = "已获得 Shizuku 权限"
         const val REASON_DENIED = "Shizuku 权限未授予"
