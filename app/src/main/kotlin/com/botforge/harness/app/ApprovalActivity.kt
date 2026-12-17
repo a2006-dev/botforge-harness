@@ -69,15 +69,29 @@ class ApprovalActivity : Activity() {
         (application as? HarnessApplication)?.harness?.assembled?.approvalService
 
     private fun refreshRequests() {
-        val approvalService = service()
-        if (approvalService == null) {
-            renderRequests(emptyList())
-            statusView.text = STATUS_NO_HARNESS
-            return
-        }
-        val pending = approvalService.pendingRequests()
-        renderRequests(pending)
-        statusView.text = if (pending.isEmpty()) STATUS_EMPTY else "$STATUS_LOADED: ${pending.size}"
+        statusView.text = STATUS_LOADING
+        Thread {
+            var pending: List<ApprovalRequest> = emptyList()
+            var failure: String? = null
+            try {
+                val approvalService = service()
+                if (approvalService == null) {
+                    failure = STATUS_NO_HARNESS
+                } else {
+                    pending = approvalService.pendingRequests()
+                }
+            } catch (error: Exception) {
+                failure = "$STATUS_LOAD_FAILED: ${describe(error)}"
+            }
+            runOnUiThread {
+                renderRequests(pending)
+                statusView.text = failure ?: if (pending.isEmpty()) {
+                    STATUS_EMPTY
+                } else {
+                    "$STATUS_LOADED: ${pending.size}"
+                }
+            }
+        }.start()
     }
 
     private fun renderRequests(requests: List<ApprovalRequest>) {
@@ -131,6 +145,9 @@ class ApprovalActivity : Activity() {
             "$LABEL_APPROVAL ${request.id}"
     }
 
+    private fun describe(error: Throwable): String =
+        error.message ?: error.javaClass.simpleName
+
     private companion object {
         const val TITLE = "审批"
         const val NOTE_DECISION_CHANNEL = "审批决定会直接回传给正在等待的运行"
@@ -138,11 +155,13 @@ class ApprovalActivity : Activity() {
         const val APPROVE_LABEL = "允许一次"
         const val DENY_LABEL = "拒绝"
         const val STATUS_IDLE = "尚未刷新审批请求"
+        const val STATUS_LOADING = "正在读取审批请求"
         const val STATUS_EMPTY = "当前没有等待审批的请求"
         const val STATUS_NO_HARNESS = "Harness 尚未初始化，暂无审批请求"
         const val STATUS_LOADED = "等待审批的请求数"
         const val STATUS_DECIDED = "审批已提交"
         const val STATUS_ALREADY_GONE = "该审批请求已失效"
+        const val STATUS_LOAD_FAILED = "读取审批请求失败"
         const val LABEL_TOOL = "工具"
         const val LABEL_PROMPT = "请求"
         const val LABEL_SESSION = "会话"
