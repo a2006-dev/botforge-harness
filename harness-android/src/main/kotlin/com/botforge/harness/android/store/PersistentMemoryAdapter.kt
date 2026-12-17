@@ -9,12 +9,14 @@ import com.botforge.harness.core.HarnessJson
 import com.botforge.harness.core.MemoryAdapter
 import com.botforge.harness.core.SessionKey
 import com.botforge.harness.core.ToolCall
+import kotlinx.coroutines.CancellationException
 
 private const val USER_ROLE: String = "user"
 private const val ASSISTANT_ROLE: String = "assistant"
 private const val TOOL_ROLE: String = "tool"
 private const val SYSTEM_ROLE: String = "system"
 private const val DEFAULT_KEEP_RECENT_MESSAGES: Int = 8
+private const val COMPACTION_SUMMARY_MESSAGE_ID: String = "compaction-summary"
 private const val SUMMARY_CHAR_LIMIT: Int = 1000
 private const val MESSAGE_SEPARATOR: String = "\n\n"
 private const val LINE_SEPARATOR: String = "\n"
@@ -166,8 +168,29 @@ class PersistentMemoryAdapter(
     override suspend fun extractMemories(session: SessionKey) {
     }
 
-    override suspend fun compact(session: SessionKey): CompactionResult =
-        buildCompactionResult(session, store.read(session), DEFAULT_KEEP_RECENT_MESSAGES)
+    override suspend fun compact(session: SessionKey): CompactionResult {
+        val result = buildCompactionResult(session, store.read(session), DEFAULT_KEEP_RECENT_MESSAGES)
+        if (!result.compacted) return result
+        return try {
+            store.deleteOldest(session, DEFAULT_KEEP_RECENT_MESSAGES)
+            store.append(
+                StoredMemoryMessage(
+                    session = session,
+                    messageId = COMPACTION_SUMMARY_MESSAGE_ID,
+                    role = SYSTEM_ROLE,
+                    text = result.summary ?: "",
+                    toolCallId = null,
+                    createdAt = clock(),
+                    toolCalls = emptyList(),
+                ),
+            )
+            result
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Throwable) {
+            CompactionResult(session = session, compacted = false)
+        }
+    }
 
     override suspend fun close() {
         store.closeStore()

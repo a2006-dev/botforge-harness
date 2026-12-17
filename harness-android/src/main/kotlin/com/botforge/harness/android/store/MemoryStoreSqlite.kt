@@ -26,6 +26,7 @@ data class StoredMemoryMessage(
 interface MemoryMessageStore {
     suspend fun append(message: StoredMemoryMessage)
     suspend fun read(session: SessionKey): List<StoredMemoryMessage>
+    suspend fun deleteOldest(session: SessionKey, keep: Int): Int
     suspend fun closeStore()
 }
 
@@ -70,6 +71,39 @@ class MemoryStoreSqlite(
                 }
                 result
             }
+        }
+
+    override suspend fun deleteOldest(session: SessionKey, keep: Int): Int =
+        withContext(Dispatchers.IO) {
+            val keepCount = if (keep < 0) 0 else keep
+            val sequences = readableDatabase.query(
+                TABLE_MESSAGES,
+                arrayOf(COL_SEQUENCE),
+                "$COL_SESSION_KEY = ?",
+                arrayOf(SessionKeyCodec.encode(session)),
+                null,
+                null,
+                "$COL_SEQUENCE ASC",
+            ).use { cursor ->
+                val result = ArrayList<Long>(cursor.count)
+                while (cursor.moveToNext()) {
+                    result.add(cursor.getLong(cursor.getColumnIndexOrThrow(COL_SEQUENCE)))
+                }
+                result
+            }
+            if (sequences.size <= keepCount) return@withContext 0
+            val deleteCount = sequences.size - keepCount
+            val placeholders = ArrayList<String>(deleteCount)
+            val arguments = ArrayList<String>(deleteCount)
+            for (index in 0 until deleteCount) {
+                placeholders.add("?")
+                arguments.add(sequences[index].toString())
+            }
+            writableDatabase.delete(
+                TABLE_MESSAGES,
+                "$COL_SEQUENCE IN (${placeholders.joinToString(",")})",
+                arguments.toTypedArray(),
+            )
         }
 
     override suspend fun closeStore() = withContext(Dispatchers.IO) {
