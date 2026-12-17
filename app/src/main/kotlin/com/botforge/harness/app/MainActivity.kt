@@ -5,6 +5,7 @@ import android.content.Intent
 import android.os.Bundle
 import android.view.Gravity
 import android.widget.Button
+import android.widget.EditText
 import android.widget.LinearLayout
 import android.widget.TextView
 
@@ -12,8 +13,19 @@ class MainActivity : Activity() {
 
     private lateinit var statusView: TextView
 
+    private lateinit var providerTypeInput: EditText
+
+    private lateinit var apiEndpointInput: EditText
+
+    private lateinit var apiKeyInput: EditText
+
+    private lateinit var modelNameInput: EditText
+
+    private lateinit var settings: HarnessSettings
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        settings = HarnessSettings(this)
         val scale = resources.displayMetrics.density
         val layout = LinearLayout(this)
         layout.orientation = LinearLayout.VERTICAL
@@ -33,9 +45,59 @@ class MainActivity : Activity() {
         startButton.text = START_LABEL
         startButton.setOnClickListener { startHarnessService() }
 
+        val modelSettings = settings.loadModel()
+
+        val providerTypeLabel = TextView(this)
+        providerTypeLabel.text = LABEL_PROVIDER_TYPE
+        providerTypeLabel.textSize = 14f
+
+        providerTypeInput = EditText(this)
+        providerTypeInput.setText(modelSettings.providerType)
+
+        val apiEndpointLabel = TextView(this)
+        apiEndpointLabel.text = LABEL_API_ENDPOINT
+        apiEndpointLabel.textSize = 14f
+
+        apiEndpointInput = EditText(this)
+        apiEndpointInput.setText(modelSettings.apiEndpoint)
+
+        val apiKeyLabel = TextView(this)
+        apiKeyLabel.text = LABEL_API_KEY
+        apiKeyLabel.textSize = 14f
+
+        apiKeyInput = EditText(this)
+        apiKeyInput.setText(modelSettings.apiKey)
+
+        val modelNameLabel = TextView(this)
+        modelNameLabel.text = LABEL_MODEL_NAME
+        modelNameLabel.textSize = 14f
+
+        modelNameInput = EditText(this)
+        modelNameInput.setText(modelSettings.modelName)
+
+        val saveButton = Button(this)
+        saveButton.text = SAVE_LABEL
+        saveButton.setOnClickListener { saveModelSettings() }
+
+        val marketButton = Button(this)
+        marketButton.text = MARKET_LABEL
+        marketButton.setOnClickListener {
+            startActivity(Intent(this, PluginMarketActivity::class.java))
+        }
+
         layout.addView(titleView)
         layout.addView(statusView)
         layout.addView(startButton)
+        layout.addView(providerTypeLabel)
+        layout.addView(providerTypeInput)
+        layout.addView(apiEndpointLabel)
+        layout.addView(apiEndpointInput)
+        layout.addView(apiKeyLabel)
+        layout.addView(apiKeyInput)
+        layout.addView(modelNameLabel)
+        layout.addView(modelNameInput)
+        layout.addView(saveButton)
+        layout.addView(marketButton)
         setContentView(layout)
     }
 
@@ -49,10 +111,28 @@ class MainActivity : Activity() {
         }
     }
 
+    private fun saveModelSettings() {
+        val modelSettings = ModelSettings(
+            providerType = providerTypeInput.text.toString().trim(),
+            apiEndpoint = apiEndpointInput.text.toString().trim(),
+            apiKey = apiKeyInput.text.toString().trim(),
+            modelName = modelNameInput.text.toString().trim(),
+        )
+        settings.saveModel(modelSettings)
+        statusView.text = STATUS_SAVED
+    }
+
     private companion object {
         const val TITLE = "BotForge Harness"
         const val START_LABEL = "启动 Harness 前台服务"
         const val STATUS_IDLE = "Harness 未启动"
         const val STATUS_RUNNING = "Harness 前台服务已启动"
+        const val STATUS_SAVED = "模型设置已保存"
+        const val LABEL_PROVIDER_TYPE = "提供方类型"
+        const val LABEL_API_ENDPOINT = "接口地址"
+        const val LABEL_API_KEY = "API Key"
+        const val LABEL_MODEL_NAME = "模型名称"
+        const val SAVE_LABEL = "保存模型设置"
+        const val MARKET_LABEL = "插件市场"
     }
 }

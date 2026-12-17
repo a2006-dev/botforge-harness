@@ -6,6 +6,7 @@ import com.botforge.harness.core.ModelGateway
 import com.botforge.harness.core.ModelRequest
 import com.botforge.harness.core.ModelStreamEvent
 import com.botforge.harness.core.ToolRegistry
+import com.botforge.harness.runtime.AssembledHarness
 import com.botforge.harness.runtime.DefaultAgentRuntime
 import com.botforge.harness.runtime.DefaultScheduler
 import com.botforge.harness.runtime.HarnessAssembly
@@ -30,15 +31,38 @@ class HarnessHolder(context: Context) {
 
     val runStore: RunStoreSqlite = RunStoreSqlite(appContext)
 
+    val settings: HarnessSettings = HarnessSettings(appContext)
+
     private val assembledDelegate = lazy(LazyThreadSafetyMode.SYNCHRONIZED) {
-        HarnessAssembly.build(
-            HarnessConfig(
-                baseDir = appContext.filesDir.toPath(),
-                taskStore = runStore,
-                modelGateway = OfflineModelGateway(),
+        val resolved = settings.toResolvedConfig(settings.loadModel())
+        val pluginsDir = appContext.filesDir.toPath().resolve(PLUGINS_DIR_NAME)
+        if (resolved == null) {
+            HarnessAssembly.build(
+                HarnessConfig(
+                    baseDir = appContext.filesDir.toPath(),
+                    taskStore = runStore,
+                    modelGateway = OfflineModelGateway(),
+                    modelId = DefaultAgentRuntime.DEFAULT_MODEL_ID,
+                    pluginsDir = pluginsDir,
+                    shellExecutorFactory = null,
+                )
             )
-        )
+        } else {
+            HarnessAssembly.build(
+                HarnessConfig(
+                    baseDir = appContext.filesDir.toPath(),
+                    taskStore = runStore,
+                    modelId = resolved.modelName,
+                    pluginsDir = pluginsDir,
+                    resolvedModelConfig = resolved,
+                    shellExecutorFactory = null,
+                )
+            )
+        }
     }
+
+    val assembled: AssembledHarness
+        get() = assembledDelegate.value
 
     val runtime: DefaultAgentRuntime
         get() = assembledDelegate.value.runtime
@@ -68,6 +92,10 @@ class HarnessHolder(context: Context) {
             assembledDelegate.value.close()
         }
         runCatching { runStore.close() }
+    }
+
+    private companion object {
+        const val PLUGINS_DIR_NAME = "plugins"
     }
 }
 

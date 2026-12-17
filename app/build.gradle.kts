@@ -29,6 +29,8 @@ dependencies {
     implementation(project(":harness-runtime"))
     implementation(project(":harness-android"))
     implementation(project(":harness-adapters"))
+    implementation(project(":harness-plugins"))
+    implementation(project(":harness-model"))
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-core:1.10.2")
     implementation("org.jetbrains.kotlinx:kotlinx-serialization-json:1.9.0")
 }
