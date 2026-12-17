@@ -180,6 +180,9 @@ object HarnessAssembly {
             }
         }
 
+        val shellFactory = config.shellExecutorFactory ?: ShellExecutors.jvmDefault(config.toolTimeoutMs)
+        val shellGateway = ShellGateway(shellFactory, config.shellTier)
+
         val createRuntime: () -> DefaultAgentRuntime = {
             HarnessRuntime.create(
                 modelGateway = modelGateway,
@@ -206,6 +209,7 @@ object HarnessAssembly {
                 toolLedger = config.toolLedger,
                 modelTimeoutMs = config.modelTimeoutMs,
                 modelContextWindow = config.modelContextWindow,
+                toolFilter = { tools -> shellGateway.filterTools(tools) },
             )
         }
 
@@ -217,8 +221,6 @@ object HarnessAssembly {
 
         val runtime = createRuntime()
         val delivery = SubagentDelivery(subagentManager, sessionQueue, runtime)
-        val shellFactory = config.shellExecutorFactory ?: ShellExecutors.jvmDefault(config.toolTimeoutMs)
-        val shellGateway = ShellGateway(shellFactory, config.shellTier)
         BuiltinTools.registryWith(toolRegistry, config.baseDir.toFile(), subagentManager, delivery)
         if (shellGateway.availableTiers().contains(config.shellTier())) {
             val shellTool = BuiltinTools.shell(shellGateway, config.shellTier())

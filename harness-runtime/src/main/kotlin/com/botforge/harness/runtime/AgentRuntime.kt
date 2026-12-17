@@ -41,6 +41,7 @@ import com.botforge.harness.core.ToolLedgerState
 import com.botforge.harness.core.ToolRegistry
 import com.botforge.harness.core.ToolResult
 import com.botforge.harness.core.ToolResultPruner
+import com.botforge.harness.core.ToolSpec
 import com.botforge.harness.core.Usage
 import com.botforge.harness.core.UserIdentity
 import com.botforge.harness.core.contentOrNull
@@ -100,6 +101,7 @@ class DefaultAgentRuntime(
     private val toolLedger: ToolExecutionLedger? = null,
     private val modelTimeoutMs: Long = DEFAULT_MODEL_TIMEOUT_MS,
     private val modelContextWindow: Int = DEFAULT_MODEL_WINDOW,
+    private val toolFilter: (List<ToolSpec>) -> List<ToolSpec> = { it },
 ) : AgentRuntime {
 
     private val runs = ConcurrentHashMap<String, RunState>()
@@ -194,7 +196,8 @@ class DefaultAgentRuntime(
             request.input.text
         }
         memoryAdapter.appendUserMessage(session, userMessageText, request.input.messageId)
-        val tools = toolRegistry.list()
+        val tools = toolFilter(toolRegistry.list())
+        val exposedToolNames = tools.map { it.name }.toSet()
         val skills: List<Skill> = try {
             skillRegistry?.match(request.input.text) ?: emptyList()
         } catch (error: Throwable) {
@@ -236,7 +239,7 @@ class DefaultAgentRuntime(
                     )
                 )
             }
-            if (contextOutcome.rebuildSystemPrompt) {
+            if (contextOutcome.rebuildSystemPrompt || contextManager.consumeRebuildRequired(session)) {
                 systemPrompt = systemPromptBuilder.build(
                     PromptContext(
                         session = session,
@@ -313,7 +316,7 @@ class DefaultAgentRuntime(
                         DEFAULT_MAX_RESULT_CHARS,
                     )
                 } else {
-                    val executor = toolRegistry.get(call.name)
+                    val executor = toolRegistry.get(call.name)?.takeIf { call.name in exposedToolNames }
                     val validation = executor?.validate(call)
                     if (validation != null && !validation.isOk) {
                         executed = false
@@ -330,7 +333,7 @@ class DefaultAgentRuntime(
                         )
                     } else {
                         recordLedger(runId, call, ToolLedgerState.EXECUTING, null)
-                        val toolOutcome = runTool(call, request, events, recorder)
+                        val toolOutcome = runTool(call, request, events, recorder, exposedToolNames)
                         recordLedger(
                             runId,
                             call,
@@ -397,12 +400,13 @@ class DefaultAgentRuntime(
         request: RunRequest,
         events: MutableSharedFlow<AgentEvent>,
         recorder: RunRecorder,
+        exposedToolNames: Set<String>,
     ): ToolOutcome {
         val runId = request.runId
         val session = request.session
         val caller = request.input.sender
         events.emit(AgentEvent.ToolRequested(runId, call))
-        val executor = toolRegistry.get(call.name)
+        val executor = toolRegistry.get(call.name)?.takeIf { call.name in exposedToolNames }
             ?: return ToolOutcome(
                 ToolResult.Failure(call.callId, "unknown tool: ${call.name}"),
                 DEFAULT_MAX_RESULT_CHARS,

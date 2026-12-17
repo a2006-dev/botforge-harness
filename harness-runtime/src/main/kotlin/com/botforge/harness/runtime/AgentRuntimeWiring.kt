@@ -13,6 +13,7 @@ import com.botforge.harness.core.SpillStore
 import com.botforge.harness.core.TaskStore
 import com.botforge.harness.core.ToolExecutionLedger
 import com.botforge.harness.core.ToolRegistry
+import com.botforge.harness.core.ToolSpec
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -46,6 +47,7 @@ object HarnessRuntime {
         toolLedger: ToolExecutionLedger? = null,
         modelTimeoutMs: Long = DefaultAgentRuntime.DEFAULT_MODEL_TIMEOUT_MS,
         modelContextWindow: Int = DefaultAgentRuntime.DEFAULT_MODEL_WINDOW,
+        toolFilter: (List<ToolSpec>) -> List<ToolSpec> = { it },
     ): DefaultAgentRuntime = DefaultAgentRuntime(
         modelGateway = modelGateway,
         toolRegistry = toolRegistry,
@@ -73,6 +75,7 @@ object HarnessRuntime {
         toolLedger = toolLedger,
         modelTimeoutMs = modelTimeoutMs,
         modelContextWindow = modelContextWindow,
+        toolFilter = toolFilter,
     )
 
     fun scheduler(
