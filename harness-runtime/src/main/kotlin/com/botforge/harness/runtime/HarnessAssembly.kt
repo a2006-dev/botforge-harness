@@ -6,7 +6,9 @@ import com.botforge.harness.core.MemoryAdapter
 import com.botforge.harness.core.ModelGateway
 import com.botforge.harness.core.ModelProvider
 import com.botforge.harness.core.PromptSection
+import com.botforge.harness.core.PrivilegeTier
 import com.botforge.harness.core.SessionKey
+import com.botforge.harness.core.ShellExecutorFactory
 import com.botforge.harness.core.SkillRegistry
 import com.botforge.harness.core.TaskStore
 import com.botforge.harness.core.ToolRegistry
@@ -34,6 +36,8 @@ import com.botforge.harness.tools.DefaultPolicyEngine
 import com.botforge.harness.tools.DefaultSubagentManager
 import com.botforge.harness.tools.DefaultToolRegistry
 import com.botforge.harness.tools.SubagentDelivery
+import com.botforge.harness.tools.shell.ShellExecutors
+import com.botforge.harness.tools.shell.ShellGateway
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -60,6 +64,8 @@ data class HarnessConfig(
     val mcpServers: List<McpServerConfig> = emptyList(),
     val resolvedModelConfig: ResolvedModelConfig? = null,
     val approvalPolicy: (SessionKey) -> ApprovalPolicy = { ApprovalPolicy.ASK },
+    val shellTier: () -> PrivilegeTier = { PrivilegeTier.NORMAL },
+    val shellExecutorFactory: ShellExecutorFactory? = null,
 )
 
 class AssembledHarness(
@@ -72,6 +78,7 @@ class AssembledHarness(
     val skillRegistry: SkillRegistry,
     val subagentManager: DefaultSubagentManager,
     val approvalService: DefaultApprovalService,
+    val shellGateway: ShellGateway,
     private val memoryAdapter: MemoryAdapter,
     private val scope: CoroutineScope,
 ) {
@@ -162,7 +169,13 @@ object HarnessAssembly {
 
         val runtime = createRuntime()
         val delivery = SubagentDelivery(subagentManager, sessionQueue, runtime)
+        val shellFactory = config.shellExecutorFactory ?: ShellExecutors.jvmDefault(config.toolTimeoutMs)
+        val shellGateway = ShellGateway(shellFactory, config.shellTier)
         BuiltinTools.registryWith(toolRegistry, config.baseDir.toFile(), subagentManager, delivery)
+        if (shellGateway.availableTiers().contains(config.shellTier())) {
+            val shellTool = BuiltinTools.shell(shellGateway, config.shellTier())
+            toolRegistry.register(shellTool.spec, shellTool)
+        }
 
         val mcpManager = DefaultMcpManager()
         val mcpBridge = McpToolBridge(toolRegistry)
@@ -199,6 +212,7 @@ object HarnessAssembly {
             skillRegistry = skillRegistry,
             subagentManager = subagentManager,
             approvalService = approvalService,
+            shellGateway = shellGateway,
             memoryAdapter = memoryAdapter,
             scope = scope,
         )

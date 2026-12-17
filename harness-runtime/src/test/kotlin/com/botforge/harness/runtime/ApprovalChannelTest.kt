@@ -33,12 +33,14 @@ import com.botforge.harness.core.ToolSpec
 import com.botforge.harness.core.UserIdentity
 import com.botforge.harness.tools.DefaultApprovalService
 import com.botforge.harness.tools.DefaultPolicyEngine
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.yield
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicInteger
 import kotlin.test.Test
@@ -51,6 +53,15 @@ private const val APPROVAL_TOOL_OUTPUT: String = "approval-tool-output"
 private const val APPROVAL_FINAL_TEXT: String = "approval-done"
 private const val APPROVAL_ID: String = "approval-1"
 private const val APPROVAL_TIMEOUT_MS: Long = 10_000
+private const val PENDING_POLL_LIMIT: Int = 100
+
+private suspend fun awaitPending(service: DefaultApprovalService, approvalId: String): Boolean {
+    repeat(PENDING_POLL_LIMIT) {
+        if (service.isPending(approvalId)) return true
+        yield()
+    }
+    return service.isPending(approvalId)
+}
 
 private class ApprovalGateway(
     private val turns: List<List<ModelStreamEvent>>,
@@ -163,25 +174,43 @@ class ApprovalChannelTest {
             sessionQueue = DefaultSessionQueue(),
             sessionManager = DefaultSessionManager(),
             idFactory = { APPROVAL_ID },
+            approvalTimeoutMs = APPROVAL_TIMEOUT_MS,
             scope = this,
             taskStore = store,
         )
         val handle = runtime.run(approvalRunRequest())
         val asked = mutableListOf<String>()
+        val decided = mutableListOf<AgentEvent.ApprovalDecided>()
+        val drained = CompletableDeferred<Unit>()
+        var pendingSeen = false
+        var stateDuringAsk: RunState? = null
         val collector = launch(start = CoroutineStart.UNDISPATCHED) {
             runtime.observe(handle.runId).collect { event ->
-                if (event is AgentEvent.ApprovalAsked) {
-                    asked += event.approvalId
-                    assertEquals(APPROVAL_TOOL_NAME, event.toolName)
-                    assertTrue(approvalService.isPending(event.approvalId))
-                    assertEquals(RunState.AWAITING_APPROVAL, store.get(handle.runId)?.state)
-                    assertTrue(approvalService.complete(event.approvalId, ApprovalResult.AllowedOnce))
+                when (event) {
+                    is AgentEvent.ApprovalAsked -> {
+                        asked += event.approvalId
+                        pendingSeen = awaitPending(approvalService, event.approvalId)
+                        stateDuringAsk = store.get(handle.runId)?.state
+                        if (pendingSeen) {
+                            approvalService.complete(event.approvalId, ApprovalResult.AllowedOnce)
+                        }
+                    }
+                    is AgentEvent.ApprovalDecided -> decided += event
+                    is AgentEvent.RunFinished -> drained.complete(Unit)
+                    else -> Unit
                 }
             }
         }
         val outcome = handle.await()
+        drained.await()
         collector.cancel()
+        assertTrue(pendingSeen)
         assertEquals(listOf(APPROVAL_ID), asked)
+        assertEquals(RunState.AWAITING_APPROVAL, stateDuringAsk)
+        assertEquals(1, decided.size)
+        assertEquals(APPROVAL_ID, decided[0].approvalId)
+        assertEquals(APPROVAL_TOOL_NAME, decided[0].toolName)
+        assertEquals(ApprovalResult.AllowedOnce, decided[0].outcome)
         assertEquals(1, executor.executions.get())
         assertEquals(listOf(APPROVAL_TOOL_OUTPUT), memory.toolMessages)
         val completed = assertNotNull(outcome as? RunResult.Completed)

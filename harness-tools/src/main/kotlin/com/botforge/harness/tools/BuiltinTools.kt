@@ -1,7 +1,10 @@
 package com.botforge.harness.tools
 
+import com.botforge.harness.core.PrivilegeTier
 import com.botforge.harness.core.SubagentManager
 import com.botforge.harness.core.ToolRegistry
+import com.botforge.harness.tools.shell.ShellGateway
+import com.botforge.harness.tools.shell.ShellTool
 import java.io.File
 
 object BuiltinTools {
@@ -20,6 +23,8 @@ object BuiltinTools {
     fun subagentList(manager: SubagentManager): SubagentListTool = SubagentListTool(manager)
 
     fun subagentCancel(manager: SubagentManager): SubagentCancelTool = SubagentCancelTool(manager)
+
+    fun shell(gateway: ShellGateway, tier: PrivilegeTier): ShellTool = ShellTool(gateway, tier)
 
     fun registry(registry: ToolRegistry, baseDir: File): ToolRegistry {
         val tool = readFile(baseDir)
@@ -44,6 +49,20 @@ object BuiltinTools {
         registry.register(list.spec, list)
         val cancel = subagentCancel(manager)
         registry.register(cancel.spec, cancel)
+        return registry
+    }
+
+    fun registryWith(
+        registry: ToolRegistry,
+        baseDir: File,
+        manager: SubagentManager,
+        gateway: ShellGateway,
+        tier: PrivilegeTier,
+        delivery: SubagentDelivery? = null,
+    ): ToolRegistry {
+        registryWith(registry, baseDir, manager, delivery)
+        val shellTool = shell(gateway, tier)
+        registry.register(shellTool.spec, shellTool)
         return registry
     }
 
