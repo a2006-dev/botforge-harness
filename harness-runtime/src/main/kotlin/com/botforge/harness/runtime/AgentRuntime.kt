@@ -5,10 +5,8 @@ import com.botforge.harness.core.AgentRuntime
 import com.botforge.harness.core.ApprovalRequest
 import com.botforge.harness.core.ApprovalService
 import com.botforge.harness.core.ChatMessage
-import com.botforge.harness.core.ContextManager
 import com.botforge.harness.core.ContextRequest
 import com.botforge.harness.core.ContextResult
-import com.botforge.harness.core.ContextStatus
 import com.botforge.harness.core.DEFAULT_MAX_RESULT_CHARS
 import com.botforge.harness.core.MemoryAdapter
 import com.botforge.harness.core.ModelGateway
@@ -31,6 +29,7 @@ import com.botforge.harness.core.SkillRegistry
 import com.botforge.harness.core.SpillStore
 import com.botforge.harness.core.SystemPromptBuilder
 import com.botforge.harness.core.TaskStore
+import com.botforge.harness.core.TokenMeasurement
 import com.botforge.harness.core.TokenMeter
 import com.botforge.harness.core.ToolCall
 import com.botforge.harness.core.ToolContext
@@ -74,7 +73,7 @@ class DefaultAgentRuntime(
     private val policyEngine: PolicyEngine,
     private val approvalService: ApprovalService,
     private val memoryAdapter: MemoryAdapter,
-    private val contextManager: ContextManager,
+    private val contextManager: DefaultContextManager,
     private val systemPromptBuilder: SystemPromptBuilder,
     private val skillRegistry: SkillRegistry? = null,
     private val tokenMeter: TokenMeter,
@@ -181,10 +180,12 @@ class DefaultAgentRuntime(
         var emptyCorrections: Int = 0
         var invalidArgumentCorrections: Int = 0
         var duplicateCorrections: Int = 0
+        var consecutiveToolFailures: Int = 0
+        var lastMeasurement: TokenMeasurement? = null
         val executedCalls: MutableMap<String, String> = mutableMapOf<String, String>()
         while (turn < maxTurns) {
             turn += 1
-            val systemPrompt = request.systemPrompt ?: systemPromptBuilder.build(
+            var systemPrompt = request.systemPrompt ?: systemPromptBuilder.build(
                 PromptContext(
                     session = session,
                     caller = caller,
@@ -193,7 +194,7 @@ class DefaultAgentRuntime(
                     nowMillis = clock(),
                 )
             )
-            val context = contextManager.buildContext(
+            val contextOutcome = contextManager.build(
                 ContextRequest(
                     session = session,
                     currentUserMessage = request.input.text,
@@ -202,10 +203,33 @@ class DefaultAgentRuntime(
                     modelContextWindow = 0,
                 )
             )
-            if (context.status == ContextStatus.BUDGET_INSUFFICIENT) {
-                return RunResult.Failed(IllegalStateException(budgetRejection(context)))
+            if (!contextOutcome.accepted) {
+                return RunResult.Failed(
+                    IllegalStateException(
+                        contextOutcome.rejectionReason ?: budgetRejection(contextOutcome.result)
+                    )
+                )
             }
-            val messages = buildMessages(systemPrompt, context)
+            if (contextOutcome.rebuildSystemPrompt) {
+                systemPrompt = systemPromptBuilder.build(
+                    PromptContext(
+                        session = session,
+                        caller = caller,
+                        tools = tools,
+                        skills = skills,
+                        nowMillis = clock(),
+                    )
+                )
+            }
+            val messages = buildMessages(systemPrompt, contextOutcome.result)
+            if (contextOutcome.result.compactionTriggered) {
+                val before = tokenMeter.snapshot(runId).totalTokens
+                val after = tokenMeter.measure(messages, tools).totalTokens
+                events.emit(AgentEvent.ContextCompacted(before, after))
+            }
+            if (contextOutcome.remeasureTokens) {
+                lastMeasurement = tokenMeter.measure(messages, tools)
+            }
             val textBuffer = StringBuilder()
             val toolCalls = mutableListOf<ToolCall>()
             modelGateway.complete(
@@ -244,7 +268,7 @@ class DefaultAgentRuntime(
             if (toolCalls.isEmpty()) {
                 recorder.turn(turn, text)
                 events.emit(AgentEvent.MessageProduced(runId, text))
-                return RunResult.Completed(text)
+                return RunResult.Completed(text, tokenMeasurement = lastMeasurement ?: tokenMeter.snapshot(runId))
             }
             recorder.pending(turn, text, toolCalls)
             for (call in toolCalls) {
@@ -285,10 +309,20 @@ class DefaultAgentRuntime(
                 val rendered = renderResult(outcome.result, outcome.maxChars)
                 memoryAdapter.appendToolMessage(session, call.callId, rendered)
                 if (executed) executedCalls[key] = rendered
+                when (outcome.result) {
+                    is ToolResult.Failure, is ToolResult.Denied -> consecutiveToolFailures += 1
+                    else -> consecutiveToolFailures = 0
+                }
+                if (consecutiveToolFailures >= MAX_CONSECUTIVE_TOOL_FAILURES) {
+                    return RunResult.Failed(IllegalStateException(TOOL_FAILURE_EXHAUSTED_REASON))
+                }
             }
             recorder.batchDone(turn, text)
         }
-        return RunResult.Completed(lastText)
+        return RunResult.Completed(
+            lastText + MAX_TURNS_TRUNCATION_NOTICE,
+            tokenMeasurement = lastMeasurement ?: tokenMeter.snapshot(runId),
+        )
     }
 
     private suspend fun runTool(
@@ -477,5 +511,8 @@ class DefaultAgentRuntime(
         const val EMPTY_RESPONSE_EXHAUSTED_REASON: String = "模型连续空响应次数超过上限"
         const val INVALID_ARGUMENT_EXHAUSTED_REASON: String = "工具参数错误次数超过上限"
         const val DUPLICATE_CALL_EXHAUSTED_REASON: String = "同一 run 内重复调用次数超过上限"
+        const val MAX_CONSECUTIVE_TOOL_FAILURES: Int = 3
+        const val TOOL_FAILURE_EXHAUSTED_REASON: String = "工具连续失败次数超过上限"
+        const val MAX_TURNS_TRUNCATION_NOTICE: String = "\n[已达最大轮数上限，本次运行被提前结束]"
     }
 }

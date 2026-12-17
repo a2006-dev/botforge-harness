@@ -156,7 +156,7 @@ class ImmediateCorrectionTest {
         )
         val runtime = buildRuntime(gateway, memory, ScriptedRegistry(emptyList()), this)
         val outcome = runtime.run(singleRequest()).await()
-        assertEquals(RunResult.Completed("ok"), outcome)
+        assertEquals("ok", (outcome as RunResult.Completed).finalText)
         assertEquals(listOf("hi", CORRECTION_TEXT), memory.userMessages)
     }
 
@@ -191,7 +191,7 @@ class ImmediateCorrectionTest {
         )
         val runtime = buildRuntime(gateway, memory, ScriptedRegistry(listOf(executor)), this)
         val outcome = runtime.run(singleRequest()).await()
-        assertEquals(RunResult.Completed("done"), outcome)
+        assertEquals("done", (outcome as RunResult.Completed).finalText)
         assertEquals(0, executor.executions)
         assertTrue(memory.toolMessages.any { it.contains("参数错误: bad") })
     }
@@ -212,7 +212,7 @@ class ImmediateCorrectionTest {
         )
         val runtime = buildRuntime(gateway, memory, ScriptedRegistry(listOf(executor)), this)
         val outcome = runtime.run(singleRequest()).await()
-        assertEquals(RunResult.Completed("done"), outcome)
+        assertEquals("done", (outcome as RunResult.Completed).finalText)
         assertEquals(1, executor.executions)
         assertEquals(2, memory.toolMessages.size)
         assertEquals("tool-output", memory.toolMessages[0])

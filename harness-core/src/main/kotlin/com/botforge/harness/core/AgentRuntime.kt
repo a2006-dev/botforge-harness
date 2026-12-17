@@ -24,7 +24,7 @@ interface RunHandle {
 }
 
 sealed interface RunResult {
-    data class Completed(val finalText: String) : RunResult
+    data class Completed(val finalText: String, val tokenMeasurement: TokenMeasurement? = null) : RunResult
     data class Cancelled(val reason: String) : RunResult
     data class Failed(val error: Throwable) : RunResult
     data class RequiresApproval(val approval: ApprovalRequest) : RunResult
