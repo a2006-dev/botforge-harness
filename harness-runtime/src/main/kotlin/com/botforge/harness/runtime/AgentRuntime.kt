@@ -115,9 +115,18 @@ class DefaultAgentRuntime(
         val recorder = RunRecorder(request)
         val job = scope.launch(start = CoroutineStart.LAZY) {
             var cancellation: CancellationException? = null
-            val handle = sessionManager.open(request.session)
+            val queue = sessionQueue as? DefaultSessionQueue
             val outcome: RunResult = try {
-                handle.mutex.withLock { drive(request, events, recorder) }
+                val ticket = sessionQueue.enqueue(request.session, request)
+                val rejected = if (ticket.dropped) ticket.droppedReason ?: QUEUE_DROPPED_REASON else null
+                if (rejected != null) {
+                    RunResult.Cancelled(rejected)
+                } else if (queue != null && !queue.claim(request.session, request.runId)) {
+                    RunResult.Cancelled(queue.droppedReason(request.session, request.runId) ?: QUEUE_DROPPED_REASON)
+                } else {
+                    val handle = sessionManager.open(request.session)
+                    handle.mutex.withLock { drive(request, events, recorder) }
+                }
             } catch (c: CancellationException) {
                 cancellation = c
                 RunResult.Cancelled(c.message ?: CANCELLED_REASON)
@@ -136,6 +145,7 @@ class DefaultAgentRuntime(
                 events.emit(AgentEvent.RunFinished(request.runId, outcome))
                 deferred.complete(outcome)
                 runs.remove(request.runId, state)
+                queue?.release(request.session, request.runId)
             }
             cancellation?.let { throw it }
         }
@@ -597,6 +607,7 @@ class DefaultAgentRuntime(
         const val MODEL_TIMEOUT_REASON: String = "模型请求超时"
         const val EVENT_BUFFER_CAPACITY: Int = 64
         const val CANCELLED_REASON: String = "run cancelled"
+        const val QUEUE_DROPPED_REASON: String = "同会话排队已满，本次请求被丢弃"
         const val MAX_CORRECTION_LIMIT: Int = 2
         const val EMPTY_RESPONSE_CORRECTION: String = "你刚才没有给出任何内容，请重试或用工具。"
         const val EMPTY_RESPONSE_EXHAUSTED_REASON: String = "模型连续空响应次数超过上限"
