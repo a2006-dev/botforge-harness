@@ -44,6 +44,7 @@ object HarnessRuntime {
         eventSink: AgentEventSink? = null,
         toolLedger: ToolExecutionLedger? = null,
         modelTimeoutMs: Long = DefaultAgentRuntime.DEFAULT_MODEL_TIMEOUT_MS,
+        modelContextWindow: Int = DefaultAgentRuntime.DEFAULT_MODEL_WINDOW,
     ): DefaultAgentRuntime = DefaultAgentRuntime(
         modelGateway = modelGateway,
         toolRegistry = toolRegistry,
@@ -69,6 +70,7 @@ object HarnessRuntime {
         eventSink = eventSink,
         toolLedger = toolLedger,
         modelTimeoutMs = modelTimeoutMs,
+        modelContextWindow = modelContextWindow,
     )
 
     fun scheduler(

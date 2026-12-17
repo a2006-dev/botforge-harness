@@ -8,6 +8,7 @@ import android.widget.Button
 import android.widget.EditText
 import android.widget.LinearLayout
 import android.widget.TextView
+import com.botforge.harness.core.PrivilegeTier
 
 class MainActivity : Activity() {
 
@@ -44,8 +45,8 @@ class MainActivity : Activity() {
         val shellTierView = TextView(this)
         shellTierView.textSize = 14f
         shellTierView.setPadding(0, 0, 0, (12 * scale).toInt())
-        shellTierView.text = shellTierLabel()
-        shellTierView.text = describeShellTiers()
+        shellTierView.text = LABEL_SHELL_TIERS
+        loadShellTiers(shellTierView)
 
         val startButton = Button(this)
         startButton.text = START_LABEL
@@ -115,11 +116,16 @@ class MainActivity : Activity() {
         setContentView(layout)
     }
 
-    private fun describeShellTiers(): String {
-        val host = application as? HarnessApplication
-        val tiers = host?.let { it.harness.availableShellTiers } ?: emptySet()
-        val names = tiers.map { tier -> tier.name }.sorted().joinToString(", ")
-        return "${LABEL_SHELL_TIERS}${names}"
+    private fun loadShellTiers(target: TextView) {
+        val host = application
+        val worker = Thread {
+            val holder = (host as? HarnessApplication)?.harness
+            val tiers: Set<PrivilegeTier> = holder?.availableShellTiers ?: emptySet()
+            val names = tiers.map { tier -> tier.name }.sorted().joinToString(", ")
+            runOnUiThread { target.text = "${LABEL_SHELL_TIERS}${names}" }
+        }
+        worker.isDaemon = true
+        worker.start()
     }
 
     private fun startHarnessService() {
@@ -143,13 +149,6 @@ class MainActivity : Activity() {
         statusView.text = STATUS_SAVED
     }
 
-    private fun shellTierLabel(): String {
-        val holder = (application as? HarnessApplication)?.harness
-        val tiers = holder?.readyShellTiers()
-        if (tiers.isNullOrEmpty()) return LABEL_SHELL_TIERS + LABEL_SHELL_TIERS_UNKNOWN
-        return LABEL_SHELL_TIERS + tiers.map { tier -> tier.name }.sorted().joinToString(",")
-    }
-
     private companion object {
         const val TITLE = "BotForge Harness"
         const val START_LABEL = "启动 Harness 前台服务"
@@ -163,8 +162,6 @@ class MainActivity : Activity() {
         const val SAVE_LABEL = "保存模型设置"
         const val MARKET_LABEL = "插件市场"
         const val APPROVAL_LABEL = "审批"
-        const val LABEL_SHELL_TIERS = "可用 Shell 权限："
-        const val LABEL_SHELL_TIERS_UNKNOWN = "未就绪"
         const val LABEL_SHELL_TIERS = "可用 Shell 权限层级："
     }
 }

@@ -107,9 +107,6 @@ class HarnessHolder(context: Context) {
     val availableShellTiers: Set<PrivilegeTier>
         get() = assembledDelegate.value.shellGateway.availableTiers()
 
-    fun readyShellTiers(): Set<PrivilegeTier>? =
-        if (assembledDelegate.isInitialized()) availableShellTiers else null
-
     fun recover() {
         if (!recoveryStarted.compareAndSet(false, true)) return
         recoveryScope.launch {

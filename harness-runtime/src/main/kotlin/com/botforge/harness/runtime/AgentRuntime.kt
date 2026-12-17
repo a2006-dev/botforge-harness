@@ -99,6 +99,7 @@ class DefaultAgentRuntime(
     private val eventSink: AgentEventSink? = null,
     private val toolLedger: ToolExecutionLedger? = null,
     private val modelTimeoutMs: Long = DEFAULT_MODEL_TIMEOUT_MS,
+    private val modelContextWindow: Int = DEFAULT_MODEL_WINDOW,
 ) : AgentRuntime {
 
     private val runs = ConcurrentHashMap<String, RunState>()
@@ -215,7 +216,7 @@ class DefaultAgentRuntime(
                     currentUserMessage = request.input.text,
                     systemPrompt = systemPrompt,
                     toolDefinitions = tools.map { it.name },
-                    modelContextWindow = 0,
+                    modelContextWindow = modelContextWindow,
                 )
             )
             if (!contextOutcome.accepted) {
@@ -592,6 +593,7 @@ class DefaultAgentRuntime(
         const val DEFAULT_TOOL_TIMEOUT_MS: Long = 30_000
         const val DEFAULT_APPROVAL_TIMEOUT_MS: Long = 60_000
         const val DEFAULT_MODEL_TIMEOUT_MS: Long = 120_000
+        const val DEFAULT_MODEL_WINDOW: Int = 128000
         const val MODEL_TIMEOUT_REASON: String = "模型请求超时"
         const val EVENT_BUFFER_CAPACITY: Int = 64
         const val CANCELLED_REASON: String = "run cancelled"
