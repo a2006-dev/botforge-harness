@@ -1,12 +1,12 @@
 package com.botforge.harness.app
 
 import android.app.Activity
+import android.content.Intent
 import android.os.Bundle
 import android.view.Gravity
 import android.widget.Button
 import android.widget.LinearLayout
 import android.widget.TextView
-import com.botforge.harness.android.service.HarnessForegroundService
 
 class MainActivity : Activity() {
 
@@ -41,7 +41,8 @@ class MainActivity : Activity() {
 
     private fun startHarnessService() {
         try {
-            HarnessForegroundService.start(this)
+            val intent = Intent(this, HarnessService::class.java)
+            startForegroundService(intent)
             statusView.text = STATUS_RUNNING
         } catch (error: RuntimeException) {
             statusView.text = "启动失败：${error.message}"
