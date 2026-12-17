@@ -79,6 +79,7 @@ data class HarnessConfig(
     val approvalStore: ApprovalStore? = null,
     val toolLedger: ToolExecutionLedger? = null,
     val memoryAdapter: MemoryAdapter? = null,
+    val attachmentStore: AttachmentStore? = null,
     val modelTimeoutMs: Long = DefaultAgentRuntime.DEFAULT_MODEL_TIMEOUT_MS,
     val modelContextWindow: Int = DefaultAgentRuntime.DEFAULT_MODEL_WINDOW,
 )
@@ -145,6 +146,7 @@ object HarnessAssembly {
     const val SPILL_DIR_NAME: String = "spill"
     const val SKILLS_DIR_NAME: String = "skills"
     const val PLUGIN_DATA_DIR_NAME: String = "plugin-data"
+    const val ATTACHMENTS_DIR_NAME: String = "attachments"
     const val CLAUDE_MODEL_PREFIX: String = "claude"
 
     fun build(config: HarnessConfig): AssembledHarness {
@@ -163,6 +165,8 @@ object HarnessAssembly {
         val tokenMeter = DefaultTokenMeter()
         val resultPruner = DefaultToolResultPruner()
         val spillStore = FilesSpillStore(config.baseDir.resolve(SPILL_DIR_NAME).toFile())
+        val attachmentStore = config.attachmentStore
+            ?: FilesAttachmentStore(config.baseDir.resolve(ATTACHMENTS_DIR_NAME).toFile())
         val sessionQueue = DefaultSessionQueue()
         val sessionManager = DefaultSessionManager()
         var pluginManagerRef: DefaultPluginManager? = null
@@ -192,6 +196,7 @@ object HarnessAssembly {
                 systemPromptBuilder = systemPromptBuilder,
                 skillRegistry = skillRegistry,
                 taskStore = config.taskStore,
+                attachmentStore = attachmentStore,
                 modelId = config.modelId,
                 maxTurnsDefault = config.maxTurns,
                 toolTimeoutMs = config.toolTimeoutMs,
