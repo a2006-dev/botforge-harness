@@ -1,6 +1,7 @@
 package com.botforge.harness.runtime
 
 import com.botforge.harness.core.AgentEvent
+import com.botforge.harness.core.AgentEventSink
 import com.botforge.harness.core.ApprovalPolicy
 import com.botforge.harness.core.DefaultSystemPromptBuilder
 import com.botforge.harness.core.MemoryAdapter
@@ -145,6 +146,10 @@ object HarnessAssembly {
         val spillStore = FilesSpillStore(config.baseDir.resolve(SPILL_DIR_NAME).toFile())
         val sessionQueue = DefaultSessionQueue()
         val sessionManager = DefaultSessionManager()
+        var pluginManagerRef: DefaultPluginManager? = null
+        val eventSink = AgentEventSink { _, events ->
+            pluginManagerRef?.attachEventForwarder(events, scope)
+        }
 
         val createRuntime: () -> DefaultAgentRuntime = {
             HarnessRuntime.create(
@@ -167,6 +172,7 @@ object HarnessAssembly {
                 toolTimeoutMs = config.toolTimeoutMs,
                 approvalTimeoutMs = config.approvalTimeoutMs,
                 scope = scope,
+                eventSink = eventSink,
             )
         }
 
@@ -195,7 +201,7 @@ object HarnessAssembly {
             }
         }
 
-        val scheduler = HarnessRuntime.scheduler(config.taskStore) { runtime }
+        val scheduler = HarnessRuntime.scheduler(config.taskStore, { runtime }, config.approvalTimeoutMs)
         val eventBusService = EventBusService()
         val pluginStorage = PluginStorage(config.baseDir.resolve(PLUGIN_DATA_DIR_NAME))
         val pluginServices: Map<String, Any> = mapOf(
@@ -219,6 +225,7 @@ object HarnessAssembly {
                 registryFactory = CompiledPluginRegistry.default(),
             )
         }
+        pluginManagerRef = pluginManager
 
         val assembled = AssembledHarness(
             runtime = runtime,

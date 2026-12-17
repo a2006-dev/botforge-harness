@@ -1,6 +1,7 @@
 package com.botforge.harness.runtime
 
 import com.botforge.harness.core.AgentRuntime
+import com.botforge.harness.core.AgentEventSink
 import com.botforge.harness.core.ApprovalService
 import com.botforge.harness.core.DefaultSystemPromptBuilder
 import com.botforge.harness.core.MemoryAdapter
@@ -38,6 +39,7 @@ object HarnessRuntime {
         toolTimeoutMs: Long = DefaultAgentRuntime.DEFAULT_TOOL_TIMEOUT_MS,
         approvalTimeoutMs: Long = DefaultAgentRuntime.DEFAULT_APPROVAL_TIMEOUT_MS,
         scope: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.IO),
+        eventSink: AgentEventSink? = null,
     ): DefaultAgentRuntime = DefaultAgentRuntime(
         modelGateway = modelGateway,
         toolRegistry = toolRegistry,
@@ -60,8 +62,16 @@ object HarnessRuntime {
         temperature = temperature,
         maxOutputTokens = maxOutputTokens,
         taskStore = taskStore,
+        eventSink = eventSink,
     )
 
-    fun scheduler(taskStore: TaskStore, runtimeProvider: () -> AgentRuntime): DefaultScheduler =
-        DefaultScheduler(taskStore = taskStore, runtimeProvider = runtimeProvider)
+    fun scheduler(
+        taskStore: TaskStore,
+        runtimeProvider: () -> AgentRuntime,
+        approvalTimeoutMs: Long = DefaultAgentRuntime.DEFAULT_APPROVAL_TIMEOUT_MS,
+    ): DefaultScheduler = DefaultScheduler(
+        taskStore = taskStore,
+        runtimeProvider = runtimeProvider,
+        approvalTimeoutMs = approvalTimeoutMs,
+    )
 }

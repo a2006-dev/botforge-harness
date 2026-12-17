@@ -2,6 +2,7 @@ package com.botforge.harness.plugins
 
 import com.botforge.harness.core.AgentEvent
 import com.botforge.harness.core.ChatType
+import com.botforge.harness.core.RunResult
 import com.botforge.harness.core.SessionKey
 import com.botforge.harness.core.Skill
 import com.botforge.harness.core.SkillRegistry
@@ -16,6 +17,7 @@ import kotlin.test.assertFailsWith
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.runBlocking
 
 class PluginRuntimeTest {
@@ -134,6 +136,67 @@ class PluginRuntimeTest {
             manager.dispatchEvent(event)
             assertEquals(1, received.size)
             assertEquals(event, received.single())
+        } finally {
+            root.toFile().deleteRecursively()
+        }
+    }
+
+    @Test
+    fun loadAllTwiceDisposesPreviousInstanceAndKeepsSingleRegistration() = runBlocking {
+        val root = Files.createTempDirectory("plugin-runtime")
+        try {
+            runtimeWriteManifest(
+                root.resolve("echo"),
+                """{"id":"echo","name":"Echo","version":"1.0.0","enabled":true}""",
+            )
+            val toolRegistry = RuntimeToolRegistry()
+            val skillRegistry = RuntimeSkillRegistry()
+            val manager = DefaultPluginManager(
+                pluginsRoot = root,
+                environment = PluginEnvironment(
+                    toolRegistry = toolRegistry,
+                    skillRegistry = skillRegistry,
+                    services = mapOf(BuiltinServices.EVENT_BUS to EventBusService()),
+                ),
+                registryFactory = CompiledPluginRegistry.default(),
+            )
+            manager.loadAll()
+            val firstContext = assertNotNull(manager.context("echo"))
+            manager.loadAll()
+            val secondContext = assertNotNull(manager.context("echo"))
+            assertTrue(firstContext !== secondContext)
+            assertEquals(listOf(EchoPlugin.TOOL_NAME), toolRegistry.list().map { it.name })
+            assertEquals(1, skillRegistry.list().count { it.id == EchoPlugin.SKILL_ID })
+            assertEquals(PluginState.ENABLED, manager.list().single().state)
+        } finally {
+            root.toFile().deleteRecursively()
+        }
+    }
+
+    @Test
+    fun attachEventForwarderDeliversRuntimeEventsToPluginHandler() = runBlocking {
+        val root = Files.createTempDirectory("plugin-runtime")
+        try {
+            runtimeWriteManifest(root.resolve("echo"), """{"id":"echo","enabled":true}""")
+            val toolRegistry = RuntimeToolRegistry()
+            val skillRegistry = RuntimeSkillRegistry()
+            val manager = DefaultPluginManager(
+                pluginsRoot = root,
+                environment = PluginEnvironment(
+                    toolRegistry = toolRegistry,
+                    skillRegistry = skillRegistry,
+                    services = mapOf(BuiltinServices.EVENT_BUS to EventBusService()),
+                ),
+                registryFactory = CompiledPluginRegistry.default(),
+            )
+            manager.loadAll()
+            val received = mutableListOf<AgentEvent>()
+            assertNotNull(manager.context("echo")).onEvent { event -> received.add(event) }
+            val started = AgentEvent.RunStarted("run-forward", runtimeSession())
+            val finished = AgentEvent.RunFinished("run-forward", RunResult.Completed("done"))
+            val job = manager.attachEventForwarder(flowOf(started, finished), this)
+            job.join()
+            assertEquals(listOf<AgentEvent>(started, finished), received)
         } finally {
             root.toFile().deleteRecursively()
         }

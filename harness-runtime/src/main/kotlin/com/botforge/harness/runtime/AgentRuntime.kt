@@ -1,6 +1,7 @@
 package com.botforge.harness.runtime
 
 import com.botforge.harness.core.AgentEvent
+import com.botforge.harness.core.AgentEventSink
 import com.botforge.harness.core.AgentRuntime
 import com.botforge.harness.core.ApprovalRequest
 import com.botforge.harness.core.ApprovalService
@@ -92,6 +93,7 @@ class DefaultAgentRuntime(
     private val maxOutputTokens: Int? = null,
     private val taskStore: TaskStore? = null,
     private val attachmentStore: AttachmentStore? = null,
+    private val eventSink: AgentEventSink? = null,
 ) : AgentRuntime {
 
     private val runs = ConcurrentHashMap<String, RunState>()
@@ -133,6 +135,7 @@ class DefaultAgentRuntime(
         }
         state.job = job
         runs[request.runId] = state
+        eventSink?.onRunEvents(request.runId, events)
         job.invokeOnCompletion { cause ->
             if (!deferred.isCompleted) {
                 val outcome = when {

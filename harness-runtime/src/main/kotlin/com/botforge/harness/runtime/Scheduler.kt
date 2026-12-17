@@ -24,6 +24,7 @@ class DefaultScheduler(
     private val runtimeProvider: () -> AgentRuntime,
     private val clock: () -> Long = { System.currentTimeMillis() },
     private val idFactory: () -> String = { UUID.randomUUID().toString() },
+    private val approvalTimeoutMs: Long = DefaultAgentRuntime.DEFAULT_APPROVAL_TIMEOUT_MS,
 ) : Scheduler {
 
     private val active = ConcurrentHashMap<String, RunHandle>()
@@ -41,7 +42,16 @@ class DefaultScheduler(
                     val started = start(record)
                     if (started) recovered.add(record.runId) else skipped.add(record.runId)
                 }
-                RunState.AWAITING_APPROVAL -> awaitingApproval.add(record.runId)
+                RunState.AWAITING_APPROVAL -> {
+                    val expired = approvalExpired(record)
+                    val note = if (expired) APPROVAL_TIMEOUT_NOTE else APPROVAL_PENDING_NOTE
+                    if (start(record, note)) {
+                        recovered.add(record.runId)
+                        if (!expired) awaitingApproval.add(record.runId)
+                    } else {
+                        skipped.add(record.runId)
+                    }
+                }
                 else -> skipped.add(record.runId)
             }
         }
@@ -73,13 +83,13 @@ class DefaultScheduler(
         return true
     }
 
-    private suspend fun start(record: RunRecord): Boolean {
+    private suspend fun start(record: RunRecord, approvalNote: String? = null): Boolean {
         if (!claiming.add(record.runId)) return false
         try {
             if (active.containsKey(record.runId)) return false
             val now = clock()
             taskStore.update(record.copy(state = RunState.RUNNING, updatedAt = now))
-            val handle = runtimeProvider().run(buildRequest(record))
+            val handle = runtimeProvider().run(buildRequest(record, approvalNote))
             active[record.runId] = handle
             handle.job.invokeOnCompletion { active.remove(record.runId, handle) }
             return true
@@ -92,11 +102,11 @@ class DefaultScheduler(
         }
     }
 
-    private fun buildRequest(record: RunRecord): RunRequest {
+    private fun buildRequest(record: RunRecord, approvalNote: String?): RunRequest {
         val input = InboundMessage(
             session = record.session,
             messageId = idFactory(),
-            text = continuationPrompt(record.turns, record.pendingToolCalls),
+            text = continuationPrompt(record.turns, record.pendingToolCalls, approvalNote),
             sender = UserIdentity(userId = RECOVERY_USER_ID, displayName = RECOVERY_USER_NAME),
         )
         return RunRequest(
@@ -107,20 +117,37 @@ class DefaultScheduler(
         )
     }
 
-    private fun continuationPrompt(turns: Int, pending: List<ToolCall>): String {
+    private fun approvalExpired(record: RunRecord): Boolean =
+        clock() - record.updatedAt >= approvalTimeoutMs
+
+    private fun continuationPrompt(turns: Int, pending: List<ToolCall>, approvalNote: String?): String {
         val header = "系统恢复：本任务在进程中断前已执行 $turns 轮，请基于已有对话历史继续完成原任务。"
+        if (approvalNote != null) {
+            if (pending.isEmpty()) return "$header\n$approvalNote"
+            return "$header\n$approvalNote\n${describePending(pending)}"
+        }
         if (pending.isEmpty()) {
             return "$header\n中断前没有已发出但未完成的工具调用，请直接继续。"
         }
+        return "$header\n${describePending(pending)}\n" +
+            "如需这些调用的结果，请自行重新发起：只读且幂等的工具可以安全重试，写操作不要自动重跑，需先向用户确认。"
+    }
+
+    private fun describePending(pending: List<ToolCall>): String {
         val lines = pending.joinToString("\n") { call ->
             "- 工具 ${call.name}（调用 ID ${call.callId}，参数 ${call.arguments}）：结果未知，不能假定已执行成功"
         }
-        return "$header\n以下工具调用已发出但结果未知：\n$lines\n" +
-            "如需这些调用的结果，请自行重新发起：只读且幂等的工具可以安全重试，写操作不要自动重跑，需先向用户确认。"
+        return "以下工具调用已发出但结果未知：\n$lines"
     }
 
     companion object {
         const val RECOVERY_USER_ID: String = "harness-scheduler"
         const val RECOVERY_USER_NAME: String = "任务恢复"
+        const val APPROVAL_TIMEOUT_NOTE: String =
+            "中断前有一个工具调用在等待用户审批，但审批已超时，按用户拒绝处理：不要重试该调用，也不要假定它已执行，" +
+                "请改用其他方式继续完成任务，或向用户说明后结束。"
+        const val APPROVAL_PENDING_NOTE: String =
+            "中断前有一个工具调用在等待用户审批，审批仍未超时：如需该调用，请原样重新发起，让用户重新审批，" +
+                "不要假定它已执行。"
     }
 }

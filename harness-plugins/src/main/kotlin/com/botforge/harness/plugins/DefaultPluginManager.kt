@@ -11,7 +11,9 @@ import java.nio.file.Path
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.CopyOnWriteArrayList
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.launch
@@ -128,6 +130,7 @@ class DefaultPluginManager(
                             issues += issue
                             log("plugin skipped in ${result.directory}: ${issue.reason}")
                         } else {
+                            if (records.containsKey(manifest.id)) disableInternal(manifest.id)
                             records[manifest.id] = newRecord(manifest, candidate.directory)
                         }
                     }
@@ -176,9 +179,13 @@ class DefaultPluginManager(
         eventBus()?.emit(event)
     }
 
-    fun attachEventForwarder(events: Flow<AgentEvent>, scope: CoroutineScope): Job = scope.launch {
-        events.collect { event -> dispatchEvent(event) }
-    }
+    fun attachEventForwarder(events: Flow<AgentEvent>, scope: CoroutineScope): Job =
+        scope.launch(start = CoroutineStart.UNDISPATCHED) {
+            events.collect { event ->
+                dispatchEvent(event)
+                if (event is AgentEvent.RunFinished) cancel()
+            }
+        }
 
     fun eventBus(): EventBusService? =
         environment.services[BuiltinServices.EVENT_BUS] as? EventBusService

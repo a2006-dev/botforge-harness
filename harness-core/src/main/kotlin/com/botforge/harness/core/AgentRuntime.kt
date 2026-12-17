@@ -41,3 +41,7 @@ sealed interface AgentEvent {
     data class ApprovalAsked(val approvalId: String, val toolName: String) : AgentEvent
     data class ApprovalDecided(val approvalId: String, val toolName: String, val outcome: ApprovalResult) : AgentEvent
 }
+
+fun interface AgentEventSink {
+    fun onRunEvents(runId: String, events: Flow<AgentEvent>)
+}
