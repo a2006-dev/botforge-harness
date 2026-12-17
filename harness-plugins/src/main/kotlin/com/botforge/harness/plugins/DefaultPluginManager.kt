@@ -10,6 +10,11 @@ import java.nio.file.Files
 import java.nio.file.Path
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.CopyOnWriteArrayList
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.collect
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.serialization.json.JsonObject
@@ -73,6 +78,8 @@ class DefaultPluginManager(
         }
 
         override fun addEventHandler(pluginId: String, handler: (AgentEvent) -> Unit): Subscription {
+            val bus = eventBus()
+            if (bus != null) return bus.subscribe(handler)
             val registration = EventHandlerRegistration(pluginId, handler)
             handlers += registration
             return Subscription { handlers.remove(registration) }
@@ -166,7 +173,15 @@ class DefaultPluginManager(
                 log("plugin ${registration.pluginId} failed handling event", error)
             }
         }
+        eventBus()?.emit(event)
     }
+
+    fun attachEventForwarder(events: Flow<AgentEvent>, scope: CoroutineScope): Job = scope.launch {
+        events.collect { event -> dispatchEvent(event) }
+    }
+
+    fun eventBus(): EventBusService? =
+        environment.services[BuiltinServices.EVENT_BUS] as? EventBusService
 
     private fun enableInternal(pluginId: String): Boolean {
         val record = records[pluginId] ?: run {
@@ -303,24 +318,26 @@ class DefaultPluginManager(
         return JsonObject(inline + external)
     }
 
-    private fun hasTool(name: String): Boolean =
-        environment.catalog?.hasTool(name) ?: (environment.toolRegistry?.get(name) != null)
+    private fun hasTool(name: String): Boolean {
+        if (environment.toolRegistry?.get(name) != null) return true
+        return environment.catalog?.hasTool(name) == true
+    }
 
-    private fun hasSkill(id: String): Boolean =
-        environment.catalog?.hasSkill(id)
-            ?: environment.skillRegistry?.list()?.any { it.id == id }
-            ?: false
+    private fun hasSkill(id: String): Boolean {
+        if (environment.skillRegistry?.list()?.any { it.id == id } == true) return true
+        return environment.catalog?.hasSkill(id) == true
+    }
 
     private fun hasService(name: String): Boolean {
-        val catalog = environment.catalog
-        if (catalog?.hasService(name) == true) return true
         if (environment.services.containsKey(name)) return true
         if (environment.services.keys.any { it.equals(name, ignoreCase = true) }) return true
-        return when {
-            name.equals(BuiltinServices.TOOL_REGISTRY, ignoreCase = true) -> environment.toolRegistry != null
-            name.equals(BuiltinServices.SKILL_REGISTRY, ignoreCase = true) -> environment.skillRegistry != null
-            else -> false
+        if (name.equals(BuiltinServices.TOOL_REGISTRY, ignoreCase = true) && environment.toolRegistry != null) {
+            return true
         }
+        if (name.equals(BuiltinServices.SKILL_REGISTRY, ignoreCase = true) && environment.skillRegistry != null) {
+            return true
+        }
+        return environment.catalog?.hasService(name) == true
     }
 
     private fun serviceByName(type: Class<*>): Any? {

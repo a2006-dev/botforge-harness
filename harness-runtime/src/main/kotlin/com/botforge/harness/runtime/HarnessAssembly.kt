@@ -1,5 +1,6 @@
 package com.botforge.harness.runtime
 
+import com.botforge.harness.core.AgentEvent
 import com.botforge.harness.core.ApprovalPolicy
 import com.botforge.harness.core.DefaultSystemPromptBuilder
 import com.botforge.harness.core.MemoryAdapter
@@ -24,9 +25,12 @@ import com.botforge.harness.model.DefaultModelProviderFactory
 import com.botforge.harness.model.OpenAiCompatibleProvider
 import com.botforge.harness.model.ResolvedModelConfig
 import com.botforge.harness.plugins.BuiltinServices
+import com.botforge.harness.plugins.CompiledPluginRegistry
 import com.botforge.harness.plugins.DefaultPluginManager
+import com.botforge.harness.plugins.EventBusService
 import com.botforge.harness.plugins.PluginEnvironment
 import com.botforge.harness.plugins.PluginManager
+import com.botforge.harness.plugins.PluginStorage
 import com.botforge.harness.plugins.ToolRegistryCatalog
 import com.botforge.harness.skills.BuiltinSkills
 import com.botforge.harness.skills.SkillDirectoryLoader
@@ -93,6 +97,10 @@ class AssembledHarness(
         mcpManager?.disconnect(serverId)
     }
 
+    fun publishEvent(event: AgentEvent) {
+        (pluginManager as? DefaultPluginManager)?.dispatchEvent(event)
+    }
+
     fun close() {
         runCatching { runBlocking { closeSuspend() } }
         runCatching { scope.cancel() }
@@ -119,6 +127,7 @@ object HarnessAssembly {
     const val EXTRA_SECTION_ORDER: Int = 400
     const val SPILL_DIR_NAME: String = "spill"
     const val SKILLS_DIR_NAME: String = "skills"
+    const val PLUGIN_DATA_DIR_NAME: String = "plugin-data"
     const val CLAUDE_MODEL_PREFIX: String = "claude"
 
     fun build(config: HarnessConfig): AssembledHarness {
@@ -187,18 +196,27 @@ object HarnessAssembly {
         }
 
         val scheduler = HarnessRuntime.scheduler(config.taskStore) { runtime }
+        val eventBusService = EventBusService()
+        val pluginStorage = PluginStorage(config.baseDir.resolve(PLUGIN_DATA_DIR_NAME))
+        val pluginServices: Map<String, Any> = mapOf(
+            BuiltinServices.MODEL_GATEWAY to modelGateway,
+            BuiltinServices.POLICY_ENGINE to policyEngine,
+            BuiltinServices.EVENT_BUS to eventBusService,
+            BuiltinServices.CONTEXT_MANAGER to contextManager,
+            BuiltinServices.STORAGE to pluginStorage,
+            BuiltinServices.TOOL_REGISTRY to toolRegistry,
+            BuiltinServices.SKILL_REGISTRY to skillRegistry,
+        )
         val pluginManager = config.pluginsDir?.let { pluginsRoot ->
             DefaultPluginManager(
                 pluginsRoot = pluginsRoot,
                 environment = PluginEnvironment(
                     toolRegistry = toolRegistry,
                     skillRegistry = skillRegistry,
-                    catalog = ToolRegistryCatalog(toolRegistry),
-                    services = mapOf(
-                        BuiltinServices.MODEL_GATEWAY to modelGateway,
-                        BuiltinServices.POLICY_ENGINE to policyEngine,
-                    ),
+                    catalog = ToolRegistryCatalog(toolRegistry, skillRegistry, pluginServices.keys),
+                    services = pluginServices,
                 ),
+                registryFactory = CompiledPluginRegistry.default(),
             )
         }
 

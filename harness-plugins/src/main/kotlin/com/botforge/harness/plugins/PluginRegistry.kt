@@ -2,6 +2,7 @@ package com.botforge.harness.plugins
 
 import com.botforge.harness.core.AgentEvent
 import com.botforge.harness.core.Skill
+import com.botforge.harness.core.SkillRegistry
 import com.botforge.harness.core.ToolExecutor
 import com.botforge.harness.core.ToolRegistry
 import com.botforge.harness.core.ToolSpec
@@ -89,10 +90,15 @@ interface PluginCatalog {
 
 class ToolRegistryCatalog(
     private val toolRegistry: ToolRegistry?,
+    private val skillRegistry: SkillRegistry? = null,
+    private val serviceNames: Set<String> = emptySet(),
 ) : PluginCatalog {
     override fun hasTool(name: String): Boolean = toolRegistry?.get(name) != null
-    override fun hasSkill(id: String): Boolean = false
-    override fun hasService(name: String): Boolean = false
+
+    override fun hasSkill(id: String): Boolean = skillRegistry?.list()?.any { it.id == id } ?: false
+
+    override fun hasService(name: String): Boolean =
+        serviceNames.any { it.equals(name, ignoreCase = true) }
 }
 
 interface PluginLogger {
