@@ -10,7 +10,7 @@
 - 一个内置 `echo` 工具。
 - JVM 单测：`AgentRuntime.run` 用 Fake provider 走完一轮。
 
-**验收**：`./gradlew :harness-core:test` 通过；一次 run 能产出一条 `MessageProduced`。
+**验收**：`gradle :harness-core:test` 通过；一次 run 能产出一条 `MessageProduced`。
 
 ## 阶段 1：真实模型 + 流式
 
