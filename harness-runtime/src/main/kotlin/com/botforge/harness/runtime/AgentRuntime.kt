@@ -62,6 +62,7 @@ import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.flow.firstOrNull
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
 import java.util.UUID
@@ -106,8 +107,9 @@ class DefaultAgentRuntime(
         val recorder = RunRecorder(request)
         val job = scope.launch(start = CoroutineStart.LAZY) {
             var cancellation: CancellationException? = null
+            val handle = sessionManager.open(request.session)
             val outcome: RunResult = try {
-                drive(request, events, recorder)
+                handle.mutex.withLock { drive(request, events, recorder) }
             } catch (c: CancellationException) {
                 cancellation = c
                 RunResult.Cancelled(c.message ?: CANCELLED_REASON)
@@ -337,8 +339,9 @@ class DefaultAgentRuntime(
         caller: UserIdentity,
     ): ToolResult {
         val ctx = ToolContext(session = session, runId = runId, caller = caller)
+        val budget = executor.spec.timeoutMs.takeIf { it > 0 } ?: toolTimeoutMs
         return try {
-            val terminal = withTimeout(toolTimeoutMs) {
+            val terminal = withTimeout(budget) {
                 executor.execute(call, ctx).filter { it.isTerminal() }.firstOrNull()
             }
             terminal ?: ToolResult.Failure(call.callId, "tool produced no result")
