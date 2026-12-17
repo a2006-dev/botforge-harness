@@ -2,6 +2,7 @@ package com.botforge.harness.plugins
 
 import com.botforge.harness.core.ApprovalMode
 import com.botforge.harness.core.JsonSchema
+import com.botforge.harness.core.Skill
 import com.botforge.harness.core.ToolCall
 import com.botforge.harness.core.ToolContext
 import com.botforge.harness.core.ToolEffect
@@ -24,6 +25,15 @@ data class DeclarativeToolSpec(
     val effect: String = "",
 )
 
+@Serializable
+data class DeclarativeSkillSpec(
+    val id: String,
+    val name: String = "",
+    val description: String = "",
+    val prompt: String = "",
+    val triggers: List<String> = emptyList(),
+)
+
 class DeclarativePlugin(
     override val manifest: PluginManifest,
     val directory: Path? = null,
@@ -36,6 +46,18 @@ class DeclarativePlugin(
             if (declaration.name.isBlank()) return@forEach
             val spec = toolSpec(declaration)
             ctx.registerTool(spec, DeclarativeToolExecutor(spec, declaration))
+        }
+        manifest.declarativeSkills.forEach { skill ->
+            if (skill.id.isBlank()) return@forEach
+            ctx.registerSkill(
+                Skill(
+                    id = skill.id,
+                    name = skill.name,
+                    description = skill.description,
+                    prompt = skill.prompt,
+                    triggers = skill.triggers.toSet(),
+                ),
+            )
         }
     }
 

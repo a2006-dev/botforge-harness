@@ -92,14 +92,24 @@ class DefaultScheduler(
         scope.launch {
             try {
                 val record = taskStore.get(runId) ?: return@launch
-                if (record.state != RunState.RUNNING) return@launch
-                start(record)
+                when (record.state) {
+                    RunState.RUNNING -> start(record)
+                    RunState.AWAITING_APPROVAL -> start(record, approvalResumeNote(record))
+                    else -> return@launch
+                }
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (error: Throwable) {
                 return@launch
             }
         }
+    }
+
+    private suspend fun approvalResumeNote(record: RunRecord): String = when (lookupApprovalDecision(record.runId)) {
+        ApprovalState.APPROVED -> APPROVAL_GRANTED_NOTE
+        ApprovalState.DENIED -> APPROVAL_DENIED_NOTE
+        ApprovalState.EXPIRED -> APPROVAL_TIMEOUT_NOTE
+        else -> if (approvalExpired(record)) APPROVAL_TIMEOUT_NOTE else APPROVAL_PENDING_NOTE
     }
 
     override suspend fun cancelScheduled(runId: String): Boolean {

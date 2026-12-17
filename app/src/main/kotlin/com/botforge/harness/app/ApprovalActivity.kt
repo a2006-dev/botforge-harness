@@ -135,6 +135,19 @@ class ApprovalActivity : Activity() {
         val applied = approvalService.complete(request.id, result)
         statusView.text = if (applied) STATUS_DECIDED else STATUS_ALREADY_GONE
         refreshRequests()
+        if (applied && request.runId.isNotBlank()) {
+            resumeRun(request.runId)
+        }
+    }
+
+    private fun resumeRun(runId: String) {
+        val host = application
+        Thread {
+            val resumed = (host as? HarnessApplication)?.harness?.resumeRun(runId) ?: false
+            if (resumed) {
+                runOnUiThread { statusView.text = STATUS_RESUMED }
+            }
+        }.start()
     }
 
     private fun requestLabel(request: ApprovalRequest): String {
@@ -161,6 +174,7 @@ class ApprovalActivity : Activity() {
         const val STATUS_LOADED = "等待审批的请求数"
         const val STATUS_DECIDED = "审批已提交"
         const val STATUS_ALREADY_GONE = "该审批请求已失效"
+        const val STATUS_RESUMED = "审批已提交，正在恢复该运行"
         const val STATUS_LOAD_FAILED = "读取审批请求失败"
         const val LABEL_TOOL = "工具"
         const val LABEL_PROMPT = "请求"

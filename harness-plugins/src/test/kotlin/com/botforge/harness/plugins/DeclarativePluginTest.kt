@@ -86,6 +86,8 @@ class DeclarativePluginTest {
 
     private val declarativeManifestJson: String = """{"id":"greeter","name":"Greeter","version":"1.0.0","enabled":true,"declarativeTools":[{"name":"greet.hello","description":"render a greeting","parameters":{"type":"object","properties":{"who":{"type":"string"},"count":{"type":"integer"}},"required":["who"]},"template":"hello ${'$'}{who} x${'$'}{count}","effect":"READ"}]}"""
 
+    private val declarativeSkillManifestJson: String = """{"id":"greeter","name":"Greeter","version":"1.0.0","enabled":true,"declarativeTools":[{"name":"greet.hello","template":"hi"}],"declarativeSkills":[{"id":"greeter-guide","name":"Greeter Guide","description":"how to greet","prompt":"use greet.hello with who","triggers":["greet","greeting"]}]}"""
+
     @Test
     fun declarativeManifestResolvesToNonNullPlugin() {
         val manifest = PluginManifest.parse(declarativeManifestJson)
@@ -183,6 +185,33 @@ class DeclarativePluginTest {
             manager.disable("greeter")
             assertTrue(toolRegistry.list().isEmpty())
             assertEquals(PluginState.DISABLED, manager.list().single().state)
+        } finally {
+            root.toFile().deleteRecursively()
+        }
+    }
+
+    @Test
+    fun enablingDeclarativePluginRegistersDeclaredSkill() = runBlocking {
+        val root = Files.createTempDirectory("declarative-plugin")
+        try {
+            declarativeWriteManifest(root.resolve("greeter"), declarativeSkillManifestJson)
+            val toolRegistry = DeclarativeTestToolRegistry()
+            val skillRegistry = DeclarativeTestSkillRegistry()
+            val manager = DefaultPluginManager(
+                pluginsRoot = root,
+                environment = PluginEnvironment(
+                    toolRegistry = toolRegistry,
+                    skillRegistry = skillRegistry,
+                    services = mapOf(BuiltinServices.EVENT_BUS to EventBusService()),
+                ),
+                registryFactory = CompiledPluginRegistry.default(),
+            )
+            manager.loadAll()
+            assertEquals(PluginState.ENABLED, manager.list().single().state)
+            val skill = assertNotNull(skillRegistry.list().singleOrNull())
+            assertEquals("greeter-guide", skill.id)
+            assertEquals("use greet.hello with who", skill.prompt)
+            assertEquals(setOf("greet", "greeting"), skill.triggers)
         } finally {
             root.toFile().deleteRecursively()
         }

@@ -120,6 +120,13 @@ class HarnessHolder(context: Context) {
         }
     }
 
+    fun resumeRun(runId: String): Boolean {
+        if (runId.isBlank()) return false
+        if (!assembledDelegate.isInitialized()) return false
+        assembledDelegate.value.scheduler.schedule(runId)
+        return true
+    }
+
     fun close() {
         recoveryScope.cancel()
         if (assembledDelegate.isInitialized()) {

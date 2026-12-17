@@ -16,6 +16,7 @@ data class PluginManifest(
     val enabled: Boolean = false,
     val config: JsonObject = JsonObject(emptyMap()),
     val declarativeTools: List<DeclarativeToolSpec> = emptyList(),
+    val declarativeSkills: List<DeclarativeSkillSpec> = emptyList(),
 ) {
     companion object {
         val supportedApiVersion: Int = 1
