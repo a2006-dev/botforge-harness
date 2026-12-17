@@ -1,6 +1,7 @@
 package com.botforge.harness.app
 
 import android.content.Context
+import com.botforge.harness.android.shell.RootShellExecutor
 import com.botforge.harness.android.store.ApprovalStoreSqlite
 import com.botforge.harness.android.store.MemoryStoreSqlite
 import com.botforge.harness.android.store.PersistentMemoryAdapter
@@ -9,12 +10,16 @@ import com.botforge.harness.android.store.ToolLedgerSqlite
 import com.botforge.harness.core.ModelGateway
 import com.botforge.harness.core.ModelRequest
 import com.botforge.harness.core.ModelStreamEvent
+import com.botforge.harness.core.PrivilegeTier
+import com.botforge.harness.core.ShellExecutorFactory
 import com.botforge.harness.core.ToolRegistry
 import com.botforge.harness.runtime.AssembledHarness
 import com.botforge.harness.runtime.DefaultAgentRuntime
 import com.botforge.harness.runtime.DefaultScheduler
 import com.botforge.harness.runtime.HarnessAssembly
 import com.botforge.harness.runtime.HarnessConfig
+import com.botforge.harness.tools.shell.AppShellExecutor
+import com.botforge.harness.tools.shell.ShellExecutorFactoryImpl
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -45,6 +50,14 @@ class HarnessHolder(context: Context) {
 
     val settings: HarnessSettings = HarnessSettings(appContext)
 
+    private val toolTimeoutMs: Long = DefaultAgentRuntime.DEFAULT_TOOL_TIMEOUT_MS
+
+    private val shellExecutorFactory: ShellExecutorFactory = ShellExecutorFactoryImpl(
+        normal = AppShellExecutor(toolTimeoutMs),
+        shizuku = null,
+        root = RootShellExecutor(toolTimeoutMs),
+    )
+
     private val assembledDelegate = lazy(LazyThreadSafetyMode.SYNCHRONIZED) {
         val resolved = settings.toResolvedConfig(settings.loadModel())
         val pluginsDir = appContext.filesDir.toPath().resolve(PLUGINS_DIR_NAME)
@@ -56,7 +69,7 @@ class HarnessHolder(context: Context) {
                     modelGateway = OfflineModelGateway(),
                     modelId = DefaultAgentRuntime.DEFAULT_MODEL_ID,
                     pluginsDir = pluginsDir,
-                    shellExecutorFactory = null,
+                    shellExecutorFactory = shellExecutorFactory,
                     approvalStore = approvalStore,
                     toolLedger = toolLedger,
                     memoryAdapter = memoryAdapter,
@@ -70,7 +83,7 @@ class HarnessHolder(context: Context) {
                     modelId = resolved.modelName,
                     pluginsDir = pluginsDir,
                     resolvedModelConfig = resolved,
-                    shellExecutorFactory = null,
+                    shellExecutorFactory = shellExecutorFactory,
                     approvalStore = approvalStore,
                     toolLedger = toolLedger,
                     memoryAdapter = memoryAdapter,
@@ -90,6 +103,12 @@ class HarnessHolder(context: Context) {
 
     val toolRegistry: ToolRegistry
         get() = assembledDelegate.value.toolRegistry
+
+    val availableShellTiers: Set<PrivilegeTier>
+        get() = assembledDelegate.value.shellGateway.availableTiers()
+
+    fun readyShellTiers(): Set<PrivilegeTier>? =
+        if (assembledDelegate.isInitialized()) availableShellTiers else null
 
     fun recover() {
         if (!recoveryStarted.compareAndSet(false, true)) return

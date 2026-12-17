@@ -118,14 +118,15 @@ private suspend fun attachPluginLifecycleRecorder(
     assertNotNull(manager.context(PLUGIN_LIFECYCLE_ID), "插件上下文缺失: ${manager.list()}")
 }
 
-private suspend fun awaitPluginLifecycleRunFinished(received: List<AgentEvent>) {
+private suspend fun awaitPluginLifecycleRunFinished(received: List<AgentEvent>): Boolean {
     repeat(PLUGIN_LIFECYCLE_WAIT_LIMIT) {
         val finished = received.any { event ->
             event is AgentEvent.RunFinished && event.runId == PLUGIN_LIFECYCLE_RUN_ID
         }
-        if (finished) return
+        if (finished) return true
         delay(PLUGIN_LIFECYCLE_WAIT_STEP_MS)
     }
+    return false
 }
 
 class PluginEventForwardingLifecycleTest {
@@ -152,8 +153,7 @@ class PluginEventForwardingLifecycleTest {
 
             val outcome = assembled.runtime.run(pluginLifecycleRequest()).await()
             assertEquals(PLUGIN_LIFECYCLE_REPLY, assertNotNull(outcome as? RunResult.Completed).finalText)
-            awaitPluginLifecycleRunFinished(received)
-            assertTrue(received.isNotEmpty(), "运行期间插件未收到事件: ${manager.list()}")
+            assertTrue(awaitPluginLifecycleRunFinished(received), "运行结束事件未送达插件: ${manager.list()}")
 
             val beforeClose = received.size
             assembled.close()

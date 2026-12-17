@@ -1,8 +1,10 @@
 package com.botforge.harness.android.store
 
 import com.botforge.harness.core.CompactionResult
+import com.botforge.harness.core.ContextBlock
 import com.botforge.harness.core.ContextRequest
 import com.botforge.harness.core.ContextResult
+import com.botforge.harness.core.ContextStatus
 import com.botforge.harness.core.HarnessJson
 import com.botforge.harness.core.MemoryAdapter
 import com.botforge.harness.core.SessionKey
@@ -11,6 +13,11 @@ import com.botforge.harness.core.ToolCall
 private const val USER_ROLE: String = "user"
 private const val ASSISTANT_ROLE: String = "assistant"
 private const val TOOL_ROLE: String = "tool"
+private const val SYSTEM_ROLE: String = "system"
+private const val DEFAULT_KEEP_RECENT_MESSAGES: Int = 8
+private const val SUMMARY_CHAR_LIMIT: Int = 1000
+private const val MESSAGE_SEPARATOR: String = "\n\n"
+private const val LINE_SEPARATOR: String = "\n"
 
 fun renderMemoryMessageLines(message: StoredMemoryMessage): List<String> {
     val lines = ArrayList<String>()
@@ -30,6 +37,56 @@ fun renderMemoryMessageLines(message: StoredMemoryMessage): List<String> {
         else -> lines.add("${message.role}: ${message.text}")
     }
     return lines
+}
+
+private fun estimateMemoryTokens(text: String): Int {
+    if (text.isBlank()) return 0
+    val estimate = (text.length + 3) / 4
+    return if (estimate < 1) 1 else estimate
+}
+
+private fun renderMemoryMessageParts(messages: List<StoredMemoryMessage>): List<String> {
+    val parts = ArrayList<String>(messages.size)
+    for (message in messages) {
+        parts.add(renderMemoryMessageLines(message).joinToString(LINE_SEPARATOR))
+    }
+    return parts
+}
+
+private fun estimateTranscriptTokens(messages: List<StoredMemoryMessage>): Int =
+    estimateMemoryTokens(renderMemoryMessageParts(messages).joinToString(MESSAGE_SEPARATOR))
+
+private fun buildCompactionSummary(dropped: List<StoredMemoryMessage>): String {
+    val lines = ArrayList<String>()
+    for (message in dropped) {
+        lines.addAll(renderMemoryMessageLines(message))
+    }
+    val joined = lines.joinToString(LINE_SEPARATOR)
+    val truncated = if (joined.length > SUMMARY_CHAR_LIMIT) joined.substring(0, SUMMARY_CHAR_LIMIT) else joined
+    val header = "compacted ${dropped.size} messages"
+    return if (truncated.isEmpty()) header else header + LINE_SEPARATOR + truncated
+}
+
+private fun buildCompactionResult(
+    session: SessionKey,
+    messages: List<StoredMemoryMessage>,
+    keepRecent: Int,
+): CompactionResult {
+    if (messages.size <= keepRecent) {
+        return CompactionResult(session = session, compacted = false)
+    }
+    val droppedCount = messages.size - keepRecent
+    val dropped = messages.subList(0, droppedCount)
+    val kept = messages.subList(droppedCount, messages.size)
+    val usageBefore = estimateTranscriptTokens(messages).toDouble()
+    val usageAfter = estimateTranscriptTokens(kept).toDouble()
+    return CompactionResult(
+        session = session,
+        compacted = true,
+        summary = buildCompactionSummary(dropped),
+        usageBefore = usageBefore,
+        usageAfter = if (usageAfter > usageBefore) usageBefore else usageAfter,
+    )
 }
 
 class PersistentMemoryAdapter(
@@ -69,19 +126,48 @@ class PersistentMemoryAdapter(
     }
 
     override suspend fun buildContext(session: SessionKey, request: ContextRequest): ContextResult {
+        val messages = store.read(session)
         val parts = mutableListOf<String>()
-        if (request.systemPrompt.isNotBlank()) parts.add(request.systemPrompt)
-        for (message in store.read(session)) {
-            parts.add(renderMemoryMessageLines(message).joinToString("\n"))
+        val systemPromptIncluded = request.systemPrompt.isNotBlank()
+        if (systemPromptIncluded) parts.add(request.systemPrompt)
+        parts.addAll(renderMemoryMessageParts(messages))
+        val renderedPrompt = parts.joinToString(MESSAGE_SEPARATOR)
+        val totalTokens = estimateMemoryTokens(renderedPrompt)
+        val contextUsage = if (request.modelContextWindow <= 0) {
+            0.0
+        } else {
+            (totalTokens.toDouble() / request.modelContextWindow.toDouble()).coerceIn(0.0, 1.0)
         }
-        return ContextResult(renderedPrompt = parts.joinToString("\n\n"), contextUsage = 0.0)
+        val compactionTriggered = contextUsage >= request.compactThreshold
+        val blocks = ArrayList<ContextBlock>()
+        if (systemPromptIncluded) {
+            blocks.add(
+                ContextBlock(
+                    kind = SYSTEM_ROLE,
+                    text = request.systemPrompt,
+                    tokens = estimateMemoryTokens(request.systemPrompt),
+                ),
+            )
+        }
+        for (message in messages) {
+            val text = renderMemoryMessageLines(message).joinToString(LINE_SEPARATOR)
+            blocks.add(ContextBlock(kind = message.role, text = text, tokens = estimateMemoryTokens(text)))
+        }
+        return ContextResult(
+            renderedPrompt = renderedPrompt,
+            contextUsage = contextUsage,
+            compactionTriggered = compactionTriggered,
+            blocks = blocks,
+            status = if (compactionTriggered) ContextStatus.TRIMMED else ContextStatus.OK,
+            inputTokens = totalTokens,
+        )
     }
 
     override suspend fun extractMemories(session: SessionKey) {
     }
 
     override suspend fun compact(session: SessionKey): CompactionResult =
-        CompactionResult(session = session, compacted = false)
+        buildCompactionResult(session, store.read(session), DEFAULT_KEEP_RECENT_MESSAGES)
 
     override suspend fun close() {
         store.closeStore()
