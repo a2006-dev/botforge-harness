@@ -10,6 +10,8 @@ import com.botforge.harness.core.TaskStore
 import com.botforge.harness.core.ToolRegistry
 import com.botforge.harness.mcp.DefaultMcpManager
 import com.botforge.harness.mcp.McpManager
+import com.botforge.harness.mcp.McpServerConfig
+import com.botforge.harness.mcp.McpToolBridge
 import com.botforge.harness.memory.MemoryEngineAdapter
 import com.botforge.harness.memory.MemoryEnginePort
 import com.botforge.harness.model.ClaudeProvider
@@ -32,6 +34,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import java.nio.file.Path
 
@@ -50,6 +53,7 @@ data class HarnessConfig(
     val subagentLimit: Int = DefaultSubagentManager.DEFAULT_LIMIT,
     val pluginsDir: Path? = null,
     val memoryEngine: MemoryEnginePort? = null,
+    val mcpServers: List<McpServerConfig> = emptyList(),
 )
 
 class AssembledHarness(
@@ -58,11 +62,22 @@ class AssembledHarness(
     val toolRegistry: ToolRegistry,
     val pluginManager: PluginManager?,
     val mcpManager: McpManager?,
+    val mcpBridge: McpToolBridge,
     val skillRegistry: SkillRegistry,
     val subagentManager: DefaultSubagentManager,
     private val memoryAdapter: MemoryAdapter,
     private val scope: CoroutineScope,
 ) {
+
+    suspend fun connectMcp(config: McpServerConfig): List<String> {
+        val manager = requireNotNull(mcpManager) { "MCP manager is not available" }
+        return mcpBridge.registerServer(manager.connect(config))
+    }
+
+    suspend fun disconnectMcp(serverId: String) {
+        mcpBridge.unregisterServer(serverId)
+        mcpManager?.disconnect(serverId)
+    }
 
     fun close() {
         runCatching { runBlocking { closeSuspend() } }
@@ -72,6 +87,7 @@ class AssembledHarness(
     private suspend fun closeSuspend() {
         mcpManager?.let { mcp ->
             mcp.connections().forEach { connection ->
+                runCatching { mcpBridge.unregisterServer(connection.id) }
                 runCatching { mcp.disconnect(connection.id) }
             }
         }
@@ -141,6 +157,15 @@ object HarnessAssembly {
         val delivery = SubagentDelivery(subagentManager, sessionQueue, runtime)
         BuiltinTools.registryWith(toolRegistry, config.baseDir.toFile(), subagentManager, delivery)
 
+        val mcpManager = DefaultMcpManager()
+        val mcpBridge = McpToolBridge(toolRegistry)
+
+        scope.launch {
+            config.mcpServers.forEach { server ->
+                runCatching { mcpBridge.registerServer(mcpManager.connect(server)) }
+            }
+        }
+
         val scheduler = HarnessRuntime.scheduler(config.taskStore) { runtime }
         val pluginManager = config.pluginsDir?.let { pluginsRoot ->
             DefaultPluginManager(
@@ -162,7 +187,8 @@ object HarnessAssembly {
             scheduler = scheduler,
             toolRegistry = toolRegistry,
             pluginManager = pluginManager,
-            mcpManager = DefaultMcpManager(),
+            mcpManager = mcpManager,
+            mcpBridge = mcpBridge,
             skillRegistry = skillRegistry,
             subagentManager = subagentManager,
             memoryAdapter = memoryAdapter,
