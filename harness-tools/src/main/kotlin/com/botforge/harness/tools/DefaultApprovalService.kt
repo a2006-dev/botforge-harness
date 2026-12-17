@@ -16,6 +16,7 @@ class DefaultApprovalService(
 ) : ApprovalService {
 
     private val pending = ConcurrentHashMap<String, CompletableDeferred<ApprovalResult>>()
+    private val requests = ConcurrentHashMap<String, ApprovalRequest>()
 
     override suspend fun requestApproval(approval: ApprovalRequest, timeoutMs: Long): ApprovalResult {
         val budget = when {
@@ -26,6 +27,7 @@ class DefaultApprovalService(
         val gate = CompletableDeferred<ApprovalResult>()
         val existing = pending.putIfAbsent(approval.id, gate)
         if (existing != null) return ApprovalResult.Cancelled
+        requests[approval.id] = approval
 
         return try {
             withTimeoutOrNull(budget) { gate.await() } ?: ApprovalResult.Timeout
@@ -33,8 +35,14 @@ class DefaultApprovalService(
             throw cancelled
         } finally {
             pending.remove(approval.id, gate)
+            requests.remove(approval.id)
         }
     }
+
+    fun pendingRequests(): List<ApprovalRequest> =
+        requests.values.sortedBy { it.id }
+
+    fun request(approvalId: String): ApprovalRequest? = requests[approvalId]
 
     fun complete(approvalId: String, result: ApprovalResult): Boolean {
         val gate = pending[approvalId] ?: return false

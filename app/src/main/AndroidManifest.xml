@@ -21,6 +21,9 @@
         <activity
             android:name=".PluginMarketActivity"
             android:exported="false" />
+        <activity
+            android:name=".ApprovalActivity"
+            android:exported="false" />
         <service
             android:name="com.botforge.harness.app.HarnessService"
             android:exported="false"

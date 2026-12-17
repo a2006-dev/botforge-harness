@@ -85,6 +85,12 @@ class MainActivity : Activity() {
             startActivity(Intent(this, PluginMarketActivity::class.java))
         }
 
+        val approvalButton = Button(this)
+        approvalButton.text = APPROVAL_LABEL
+        approvalButton.setOnClickListener {
+            startActivity(Intent(this, ApprovalActivity::class.java))
+        }
+
         layout.addView(titleView)
         layout.addView(statusView)
         layout.addView(startButton)
@@ -98,6 +104,7 @@ class MainActivity : Activity() {
         layout.addView(modelNameInput)
         layout.addView(saveButton)
         layout.addView(marketButton)
+        layout.addView(approvalButton)
         setContentView(layout)
     }
 
@@ -134,5 +141,6 @@ class MainActivity : Activity() {
         const val LABEL_MODEL_NAME = "模型名称"
         const val SAVE_LABEL = "保存模型设置"
         const val MARKET_LABEL = "插件市场"
+        const val APPROVAL_LABEL = "审批"
     }
 }

@@ -30,6 +30,7 @@ dependencies {
     implementation(project(":harness-android"))
     implementation(project(":harness-adapters"))
     implementation(project(":harness-plugins"))
+    implementation(project(":harness-tools"))
     implementation(project(":harness-model"))
     implementation(project(":harness-memory"))
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-core:1.10.2")
