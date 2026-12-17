@@ -294,6 +294,7 @@ class DefaultAgentRuntime(
             if (toolCalls.isEmpty()) {
                 recorder.turn(turn, text)
                 events.emit(AgentEvent.MessageProduced(runId, text))
+                extractLongTermMemory(session)
                 return RunResult.Completed(text, tokenMeasurement = lastMeasurement ?: tokenMeter.snapshot(runId))
             }
             recorder.pending(turn, text, toolCalls)
@@ -353,10 +354,17 @@ class DefaultAgentRuntime(
             }
             recorder.batchDone(turn, text)
         }
+        extractLongTermMemory(session)
         return RunResult.Completed(
             lastText + MAX_TURNS_TRUNCATION_NOTICE,
             tokenMeasurement = lastMeasurement ?: tokenMeter.snapshot(runId),
         )
+    }
+
+    private suspend fun extractLongTermMemory(session: SessionKey) {
+        runCatching { memoryAdapter.extractMemories(session) }.onFailure { error ->
+            if (error is CancellationException) throw error
+        }
     }
 
     private suspend fun collectModelStream(
