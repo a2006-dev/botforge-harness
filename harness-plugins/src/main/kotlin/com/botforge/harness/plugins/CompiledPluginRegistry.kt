@@ -23,8 +23,9 @@ object CompiledPluginRegistry {
 
     fun default(): (PluginManifest, Path?) -> Plugin? = { manifest, directory -> create(manifest, directory) }
 
-    fun create(manifest: PluginManifest, directory: Path?): Plugin? = when (manifest.id) {
-        ECHO_ID -> EchoPlugin(manifest, directory)
+    fun create(manifest: PluginManifest, directory: Path?): Plugin? = when {
+        manifest.id == ECHO_ID -> EchoPlugin(manifest, directory)
+        manifest.declarativeTools.isNotEmpty() -> DeclarativePlugin(manifest, directory)
         else -> null
     }
 }

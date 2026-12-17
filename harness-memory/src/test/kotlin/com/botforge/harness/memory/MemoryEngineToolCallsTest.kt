@@ -2,11 +2,11 @@ package com.botforge.harness.memory
 
 import com.botforge.harness.core.ChatType
 import com.botforge.harness.core.ContextRequest
+import com.botforge.harness.core.HarnessJson
 import com.botforge.harness.core.SessionKey
 import com.botforge.harness.core.ToolCall
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.decodeFromString
-import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlin.test.Test
@@ -65,7 +65,7 @@ class MemoryEngineToolCallsTest {
         assertEquals(MemoryMessageType.TEXT, stored.type)
         assertEquals("let me check", stored.content)
         val raw = stored.toolCallsJson ?: ""
-        val decoded = Json.decodeFromString<List<ToolCall>>(raw)
+        val decoded = HarnessJson.default.decodeFromString<List<ToolCall>>(raw)
         assertEquals(calls, decoded)
         assertEquals(listOf("call-1", "call-2"), decoded.map { it.callId })
         assertEquals(listOf("read_file", "run_shell"), decoded.map { it.name })

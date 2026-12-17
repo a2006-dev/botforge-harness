@@ -3,11 +3,11 @@ package com.botforge.harness.memory
 import com.botforge.harness.core.CompactionResult
 import com.botforge.harness.core.ContextRequest
 import com.botforge.harness.core.ContextResult
+import com.botforge.harness.core.HarnessJson
 import com.botforge.harness.core.MemoryAdapter
 import com.botforge.harness.core.SessionKey
 import com.botforge.harness.core.ToolCall
 import kotlinx.serialization.encodeToString
-import kotlinx.serialization.json.Json
 
 class MemoryEngineAdapter(
     private val engine: MemoryEnginePort,
@@ -51,7 +51,7 @@ class MemoryEngineAdapter(
                 role = MemoryRole.ASSISTANT,
                 type = MemoryMessageType.TEXT,
                 content = text,
-                toolCallsJson = Json.encodeToString(toolCalls),
+                toolCallsJson = HarnessJson.default.encodeToString(toolCalls),
             ),
         )
     }

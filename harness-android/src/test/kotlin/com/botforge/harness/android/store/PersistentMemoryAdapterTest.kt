@@ -4,6 +4,7 @@ import com.botforge.harness.core.ChatType
 import com.botforge.harness.core.CompactionResult
 import com.botforge.harness.core.ContextRequest
 import com.botforge.harness.core.SessionKey
+import com.botforge.harness.core.ToolCall
 import kotlinx.coroutines.runBlocking
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -51,6 +52,45 @@ class PersistentMemoryAdapterTest {
         val context = adapter.buildContext(session, ContextRequest(session, "next", "sys"))
         assertEquals("sys\n\nuser: hi\n\nassistant: hello\n\ntool: tool-output", context.renderedPrompt)
         assertEquals(0.0, context.contextUsage, 0.0)
+    }
+
+    @Test
+    fun assistantToolCallsAreStoredAndRenderedAfterAssistantText() = runBlocking<Unit> {
+        val store = FakeStore()
+        val adapter = PersistentMemoryAdapter(store, clock = { 1000L })
+        adapter.appendUserMessage(session, "hi", "m-1")
+        adapter.appendAssistantToolCalls(
+            session,
+            "checking",
+            listOf(
+                ToolCall("call-1", "read_file"),
+                ToolCall("call-2", "run_shell"),
+            ),
+            "m-2",
+        )
+        assertEquals(
+            listOf(
+                StoredMemoryMessage(session, "m-1", "user", "hi", null, 1000L),
+                StoredMemoryMessage(
+                    session = session,
+                    messageId = "m-2",
+                    role = "assistant",
+                    text = "checking",
+                    toolCallId = null,
+                    createdAt = 1000L,
+                    toolCalls = listOf(
+                        ToolCall("call-1", "read_file"),
+                        ToolCall("call-2", "run_shell"),
+                    ),
+                ),
+            ),
+            store.rows,
+        )
+        val context = adapter.buildContext(session, ContextRequest(session, "next", "sys"))
+        assertEquals(
+            "sys\n\nuser: hi\n\nassistant: checking [tool_calls: call-1:read_file, call-2:run_shell]",
+            context.renderedPrompt,
+        )
     }
 
     @Test
