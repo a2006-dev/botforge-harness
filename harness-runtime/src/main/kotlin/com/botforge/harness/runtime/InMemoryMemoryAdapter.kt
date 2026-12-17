@@ -129,7 +129,6 @@ class InMemoryMemoryAdapter : MemoryAdapter {
         const val ASSISTANT_ROLE: String = "assistant"
         const val TOOL_ROLE: String = "tool"
         const val SYSTEM_ROLE: String = "system"
-        const val MESSAGE_KIND: String = "message"
         const val ROLE_SEPARATOR: String = ": "
         const val MESSAGE_SEPARATOR: String = "\n\n"
         const val KEEP_RECENT_LINES: Int = 8
