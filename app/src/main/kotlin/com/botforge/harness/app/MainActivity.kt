@@ -2,6 +2,7 @@ package com.botforge.harness.app
 
 import android.app.Activity
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.os.Bundle
 import android.view.Gravity
 import android.widget.Button
@@ -17,6 +18,7 @@ import com.botforge.harness.core.RunResult
 import com.botforge.harness.core.SessionKey
 import com.botforge.harness.core.UserIdentity
 import kotlinx.coroutines.runBlocking
+import rikka.shizuku.Shizuku
 import java.util.UUID
 
 class MainActivity : Activity() {
@@ -39,9 +41,20 @@ class MainActivity : Activity() {
 
     private lateinit var settings: HarnessSettings
 
+    private val shizukuPermissionListener: Shizuku.OnRequestPermissionResultListener =
+        object : Shizuku.OnRequestPermissionResultListener {
+            override fun onRequestPermissionResult(requestCode: Int, grantResult: Int) {
+                if (requestCode != SHIZUKU_REQUEST_CODE) return
+                val granted = grantResult == PackageManager.PERMISSION_GRANTED
+                val message = if (granted) SHIZUKU_GRANTED else SHIZUKU_DENIED
+                runOnUiThread { statusView.text = message }
+            }
+        }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         settings = HarnessSettings(this)
+        runCatching { Shizuku.addRequestPermissionResultListener(shizukuPermissionListener) }
         val scale = resources.displayMetrics.density
         val layout = LinearLayout(this)
         layout.orientation = LinearLayout.VERTICAL
@@ -113,6 +126,10 @@ class MainActivity : Activity() {
             startActivity(Intent(this, ApprovalActivity::class.java))
         }
 
+        val shizukuPermissionButton = Button(this)
+        shizukuPermissionButton.text = SHIZUKU_PERMISSION_LABEL
+        shizukuPermissionButton.setOnClickListener { requestShizukuPermission() }
+
         val messageLabel = TextView(this)
         messageLabel.text = LABEL_MESSAGE
         messageLabel.textSize = 14f
@@ -144,6 +161,7 @@ class MainActivity : Activity() {
         layout.addView(saveButton)
         layout.addView(marketButton)
         layout.addView(approvalButton)
+        layout.addView(shizukuPermissionButton)
         layout.addView(messageLabel)
         layout.addView(messageInput)
         layout.addView(sendButton)
@@ -161,6 +179,29 @@ class MainActivity : Activity() {
         }
         worker.isDaemon = true
         worker.start()
+    }
+
+    private fun requestShizukuPermission() {
+        val alive = runCatching { Shizuku.pingBinder() }.getOrDefault(false)
+        if (!alive) {
+            statusView.text = SHIZUKU_UNAVAILABLE
+            return
+        }
+        val granted = runCatching {
+            Shizuku.checkSelfPermission() == PackageManager.PERMISSION_GRANTED
+        }.getOrDefault(false)
+        if (granted) {
+            statusView.text = SHIZUKU_GRANTED
+            return
+        }
+        runCatching { Shizuku.requestPermission(SHIZUKU_REQUEST_CODE) }.onFailure { error ->
+            statusView.text = "${SHIZUKU_REQUEST_FAILED}${describe(error)}"
+        }
+    }
+
+    override fun onDestroy() {
+        runCatching { Shizuku.removeRequestPermissionResultListener(shizukuPermissionListener) }
+        super.onDestroy()
     }
 
     private fun startHarnessService() {
@@ -270,5 +311,11 @@ class MainActivity : Activity() {
         const val SESSION_USER_ID = "local-user"
         const val SESSION_USER_NAME = "本地用户"
         const val LABEL_SHELL_TIERS = "可用 Shell 权限层级："
+        const val SHIZUKU_PERMISSION_LABEL = "请求 Shizuku 权限"
+        const val SHIZUKU_REQUEST_CODE = 4242
+        const val SHIZUKU_UNAVAILABLE = "未安装或未启动 Shizuku"
+        const val SHIZUKU_GRANTED = "已获得 Shizuku 权限"
+        const val SHIZUKU_DENIED = "Shizuku 权限未授予"
+        const val SHIZUKU_REQUEST_FAILED = "请求 Shizuku 权限失败："
     }
 }

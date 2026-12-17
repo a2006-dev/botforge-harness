@@ -2,6 +2,7 @@ package com.botforge.harness.app
 
 import android.content.Context
 import com.botforge.harness.android.shell.RootShellExecutor
+import com.botforge.harness.android.shell.ShizukuShellExecutor
 import com.botforge.harness.android.store.ApprovalStoreSqlite
 import com.botforge.harness.android.store.MemoryStoreSqlite
 import com.botforge.harness.android.store.PersistentMemoryAdapter
@@ -54,7 +55,7 @@ class HarnessHolder(context: Context) {
 
     private val shellExecutorFactory: ShellExecutorFactory = ShellExecutorFactoryImpl(
         normal = AppShellExecutor(toolTimeoutMs),
-        shizuku = null,
+        shizuku = ShizukuShellExecutor(toolTimeoutMs),
         root = RootShellExecutor(toolTimeoutMs),
     )
 
