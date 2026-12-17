@@ -182,7 +182,7 @@ object HarnessAssembly {
             )
         }
 
-        return AssembledHarness(
+        val assembled = AssembledHarness(
             runtime = runtime,
             scheduler = scheduler,
             toolRegistry = toolRegistry,
@@ -194,6 +194,12 @@ object HarnessAssembly {
             memoryAdapter = memoryAdapter,
             scope = scope,
         )
+
+        pluginManager?.let { plugins ->
+            scope.launch { runCatching { plugins.loadAll() } }
+        }
+
+        return assembled
     }
 
     private fun buildGateway(config: HarnessConfig): ModelGateway {
