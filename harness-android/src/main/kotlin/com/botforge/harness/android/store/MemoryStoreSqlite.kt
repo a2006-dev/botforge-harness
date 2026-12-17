@@ -1,0 +1,139 @@
+package com.botforge.harness.android.store
+
+import android.content.ContentValues
+import android.content.Context
+import android.database.Cursor
+import android.database.sqlite.SQLiteDatabase
+import android.database.sqlite.SQLiteOpenHelper
+import com.botforge.harness.core.SessionKey
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+
+data class StoredMemoryMessage(
+    val session: SessionKey,
+    val messageId: String,
+    val role: String,
+    val text: String,
+    val toolCallId: String? = null,
+    val createdAt: Long = 0L,
+)
+
+interface MemoryMessageStore {
+    suspend fun append(message: StoredMemoryMessage)
+    suspend fun read(session: SessionKey): List<StoredMemoryMessage>
+    suspend fun closeStore()
+}
+
+class MemoryStoreSqlite(
+    context: Context,
+    name: String = DATABASE_NAME,
+) : SQLiteOpenHelper(context.applicationContext, name, null, SCHEMA_VERSION), MemoryMessageStore {
+
+    override fun onCreate(db: SQLiteDatabase) {
+        createTable(db)
+    }
+
+    override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
+        createTable(db)
+    }
+
+    override fun onDowngrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
+    }
+
+    override suspend fun append(message: StoredMemoryMessage) = withContext(Dispatchers.IO) {
+        val rowId = writableDatabase.insertOrThrow(TABLE_MESSAGES, null, toValues(message))
+        check(rowId != -1L) { "insert failed for message ${message.messageId}" }
+        Unit
+    }
+
+    override suspend fun read(session: SessionKey): List<StoredMemoryMessage> =
+        withContext(Dispatchers.IO) {
+            readableDatabase.query(
+                TABLE_MESSAGES,
+                COLUMNS,
+                "$COL_SESSION_KEY = ?",
+                arrayOf(SessionKeyCodec.encode(session)),
+                null,
+                null,
+                "$COL_SEQUENCE ASC",
+            ).use { cursor ->
+                val result = ArrayList<StoredMemoryMessage>(cursor.count)
+                while (cursor.moveToNext()) {
+                    result.add(readMessage(cursor))
+                }
+                result
+            }
+        }
+
+    override suspend fun closeStore() = withContext(Dispatchers.IO) {
+        close()
+        Unit
+    }
+
+    private fun createTable(db: SQLiteDatabase) {
+        db.execSQL(
+            """
+            CREATE TABLE IF NOT EXISTS $TABLE_MESSAGES (
+                $COL_SEQUENCE INTEGER PRIMARY KEY AUTOINCREMENT,
+                $COL_SESSION_KEY TEXT NOT NULL,
+                $COL_MESSAGE_ID TEXT NOT NULL,
+                $COL_ROLE TEXT NOT NULL,
+                $COL_TEXT TEXT NOT NULL,
+                $COL_TOOL_CALL_ID TEXT,
+                $COL_CREATED_AT INTEGER NOT NULL
+            )
+            """.trimIndent(),
+        )
+        db.execSQL(
+            "CREATE INDEX IF NOT EXISTS idx_memory_messages_session ON $TABLE_MESSAGES ($COL_SESSION_KEY, $COL_SEQUENCE)",
+        )
+    }
+
+    private fun toValues(message: StoredMemoryMessage): ContentValues = ContentValues().apply {
+        put(COL_SESSION_KEY, SessionKeyCodec.encode(message.session))
+        put(COL_MESSAGE_ID, message.messageId)
+        put(COL_ROLE, message.role)
+        put(COL_TEXT, message.text)
+        put(COL_TOOL_CALL_ID, message.toolCallId)
+        put(COL_CREATED_AT, message.createdAt)
+    }
+
+    private fun readMessage(cursor: Cursor): StoredMemoryMessage {
+        val rawSession = cursor.getString(cursor.getColumnIndexOrThrow(COL_SESSION_KEY))
+        val session = SessionKeyCodec.decode(rawSession)
+            ?: throw IllegalStateException("malformed session_key: $rawSession")
+        val toolCallIdIndex = cursor.getColumnIndexOrThrow(COL_TOOL_CALL_ID)
+        return StoredMemoryMessage(
+            session = session,
+            messageId = cursor.getString(cursor.getColumnIndexOrThrow(COL_MESSAGE_ID)),
+            role = cursor.getString(cursor.getColumnIndexOrThrow(COL_ROLE)),
+            text = cursor.getString(cursor.getColumnIndexOrThrow(COL_TEXT)),
+            toolCallId = if (cursor.isNull(toolCallIdIndex)) null else cursor.getString(toolCallIdIndex),
+            createdAt = cursor.getLong(cursor.getColumnIndexOrThrow(COL_CREATED_AT)),
+        )
+    }
+
+    companion object {
+        const val DATABASE_NAME = "harness-memory.db"
+        const val SCHEMA_VERSION = 1
+
+        const val TABLE_MESSAGES = "memory_messages"
+        const val COL_SEQUENCE = "sequence"
+        const val COL_SESSION_KEY = "session_key"
+        const val COL_MESSAGE_ID = "message_id"
+        const val COL_ROLE = "role"
+        const val COL_TEXT = "message_text"
+        const val COL_TOOL_CALL_ID = "tool_call_id"
+        const val COL_CREATED_AT = "created_at"
+
+        private val COLUMNS = arrayOf(
+            COL_SEQUENCE,
+            COL_SESSION_KEY,
+            COL_MESSAGE_ID,
+            COL_ROLE,
+            COL_TEXT,
+            COL_TOOL_CALL_ID,
+            COL_CREATED_AT,
+        )
+    }
+}

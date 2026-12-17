@@ -3,6 +3,7 @@ package com.botforge.harness.runtime
 import com.botforge.harness.core.AgentEvent
 import com.botforge.harness.core.AgentEventSink
 import com.botforge.harness.core.ApprovalPolicy
+import com.botforge.harness.core.ApprovalStore
 import com.botforge.harness.core.DefaultSystemPromptBuilder
 import com.botforge.harness.core.MemoryAdapter
 import com.botforge.harness.core.ModelGateway
@@ -13,6 +14,7 @@ import com.botforge.harness.core.SessionKey
 import com.botforge.harness.core.ShellExecutorFactory
 import com.botforge.harness.core.SkillRegistry
 import com.botforge.harness.core.TaskStore
+import com.botforge.harness.core.ToolExecutionLedger
 import com.botforge.harness.core.ToolRegistry
 import com.botforge.harness.mcp.DefaultMcpManager
 import com.botforge.harness.mcp.McpManager
@@ -71,6 +73,8 @@ data class HarnessConfig(
     val approvalPolicy: (SessionKey) -> ApprovalPolicy = { ApprovalPolicy.ASK },
     val shellTier: () -> PrivilegeTier = { PrivilegeTier.NORMAL },
     val shellExecutorFactory: ShellExecutorFactory? = null,
+    val approvalStore: ApprovalStore? = null,
+    val toolLedger: ToolExecutionLedger? = null,
 )
 
 class AssembledHarness(
@@ -173,6 +177,7 @@ object HarnessAssembly {
                 approvalTimeoutMs = config.approvalTimeoutMs,
                 scope = scope,
                 eventSink = eventSink,
+                toolLedger = config.toolLedger,
             )
         }
 
@@ -246,6 +251,11 @@ object HarnessAssembly {
             scope.launch { runCatching { plugins.loadAll() } }
         }
 
+        scope.launch {
+            runCatching { config.toolLedger?.markStaleAsUnknown() }
+            runCatching { approvalService.expirePending() }
+        }
+
         return assembled
     }
 
@@ -268,6 +278,7 @@ object HarnessAssembly {
     }
 
     private fun buildMemoryAdapter(config: HarnessConfig): MemoryAdapter {
+        config.memoryAdapter?.let { return it }
         val engine = config.memoryEngine ?: return InMemoryMemoryAdapter()
         return MemoryEngineAdapter(engine, config.modelId)
     }

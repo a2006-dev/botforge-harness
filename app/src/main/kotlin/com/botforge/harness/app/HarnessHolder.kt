@@ -1,7 +1,11 @@
 package com.botforge.harness.app
 
 import android.content.Context
+import com.botforge.harness.android.store.ApprovalStoreSqlite
+import com.botforge.harness.android.store.MemoryStoreSqlite
+import com.botforge.harness.android.store.PersistentMemoryAdapter
 import com.botforge.harness.android.store.RunStoreSqlite
+import com.botforge.harness.android.store.ToolLedgerSqlite
 import com.botforge.harness.core.ModelGateway
 import com.botforge.harness.core.ModelRequest
 import com.botforge.harness.core.ModelStreamEvent
@@ -31,6 +35,14 @@ class HarnessHolder(context: Context) {
 
     val runStore: RunStoreSqlite = RunStoreSqlite(appContext)
 
+    val approvalStore: ApprovalStoreSqlite = ApprovalStoreSqlite(appContext)
+
+    val toolLedger: ToolLedgerSqlite = ToolLedgerSqlite(appContext)
+
+    private val memoryStore: MemoryStoreSqlite = MemoryStoreSqlite(appContext)
+
+    private val memoryAdapter: PersistentMemoryAdapter = PersistentMemoryAdapter(memoryStore)
+
     val settings: HarnessSettings = HarnessSettings(appContext)
 
     private val assembledDelegate = lazy(LazyThreadSafetyMode.SYNCHRONIZED) {
@@ -45,6 +57,9 @@ class HarnessHolder(context: Context) {
                     modelId = DefaultAgentRuntime.DEFAULT_MODEL_ID,
                     pluginsDir = pluginsDir,
                     shellExecutorFactory = null,
+                    approvalStore = approvalStore,
+                    toolLedger = toolLedger,
+                    memoryAdapter = memoryAdapter,
                 )
             )
         } else {
@@ -56,6 +71,9 @@ class HarnessHolder(context: Context) {
                     pluginsDir = pluginsDir,
                     resolvedModelConfig = resolved,
                     shellExecutorFactory = null,
+                    approvalStore = approvalStore,
+                    toolLedger = toolLedger,
+                    memoryAdapter = memoryAdapter,
                 )
             )
         }
@@ -92,6 +110,9 @@ class HarnessHolder(context: Context) {
             assembledDelegate.value.close()
         }
         runCatching { runStore.close() }
+        runCatching { approvalStore.close() }
+        runCatching { toolLedger.close() }
+        runCatching { memoryStore.close() }
     }
 
     private companion object {

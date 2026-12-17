@@ -204,7 +204,7 @@ class ImmediateCorrectionTest {
             listOf(
                 listOf(
                     ModelStreamEvent.ToolCallComplete(ToolCall("c1", "tool-x")),
-                    ModelStreamEvent.ToolCallComplete(ToolCall("c2", "tool-x")),
+                    ModelStreamEvent.ToolCallComplete(ToolCall("c1", "tool-x")),
                     ModelStreamEvent.Done,
                 ),
                 listOf(ModelStreamEvent.TextDelta("done"), ModelStreamEvent.Done),
@@ -216,6 +216,27 @@ class ImmediateCorrectionTest {
         assertEquals(1, executor.executions)
         assertEquals(2, memory.toolMessages.size)
         assertEquals("tool-output", memory.toolMessages[0])
-        assertTrue(memory.toolMessages[1].startsWith("error: 刚才已经调过同样的参数，结果是: tool-output"))
+        assertTrue(memory.toolMessages[1].startsWith("error: 同一个 callId 已经执行过，结果是: tool-output"))
+    }
+
+    @Test
+    fun identicalArgumentsWithDifferentCallIdsAreBothExecuted() = runBlocking<Unit> {
+        val memory = RecordingMemory()
+        val executor = CountingExecutor("tool-x", "tool-output")
+        val gateway = CorrectionGateway(
+            listOf(
+                listOf(
+                    ModelStreamEvent.ToolCallComplete(ToolCall("c1", "tool-x")),
+                    ModelStreamEvent.ToolCallComplete(ToolCall("c2", "tool-x")),
+                    ModelStreamEvent.Done,
+                ),
+                listOf(ModelStreamEvent.TextDelta("done"), ModelStreamEvent.Done),
+            ),
+        )
+        val runtime = buildRuntime(gateway, memory, ScriptedRegistry(listOf(executor)), this)
+        val outcome = runtime.run(singleRequest()).await()
+        assertEquals("done", (outcome as RunResult.Completed).finalText)
+        assertEquals(2, executor.executions)
+        assertEquals(listOf("tool-output", "tool-output"), memory.toolMessages)
     }
 }

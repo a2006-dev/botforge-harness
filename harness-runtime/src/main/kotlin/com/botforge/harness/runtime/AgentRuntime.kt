@@ -34,7 +34,10 @@ import com.botforge.harness.core.TokenMeasurement
 import com.botforge.harness.core.TokenMeter
 import com.botforge.harness.core.ToolCall
 import com.botforge.harness.core.ToolContext
+import com.botforge.harness.core.ToolExecutionLedger
 import com.botforge.harness.core.ToolExecutor
+import com.botforge.harness.core.ToolLedgerEntry
+import com.botforge.harness.core.ToolLedgerState
 import com.botforge.harness.core.ToolRegistry
 import com.botforge.harness.core.ToolResult
 import com.botforge.harness.core.ToolResultPruner
@@ -94,6 +97,7 @@ class DefaultAgentRuntime(
     private val taskStore: TaskStore? = null,
     private val attachmentStore: AttachmentStore? = null,
     private val eventSink: AgentEventSink? = null,
+    private val toolLedger: ToolExecutionLedger? = null,
 ) : AgentRuntime {
 
     private val runs = ConcurrentHashMap<String, RunState>()
@@ -282,7 +286,7 @@ class DefaultAgentRuntime(
             }
             recorder.pending(turn, text, toolCalls)
             for (call in toolCalls) {
-                val key = call.name + ":" + call.arguments.toString()
+                val key = call.callId
                 val previous = executedCalls[key]
                 var executed = true
                 val outcome: ToolOutcome = if (previous != null) {
@@ -292,7 +296,7 @@ class DefaultAgentRuntime(
                     }
                     duplicateCorrections += 1
                     ToolOutcome(
-                        ToolResult.Failure(call.callId, "刚才已经调过同样的参数，结果是: $previous"),
+                        ToolResult.Failure(call.callId, "同一个 callId 已经执行过，结果是: $previous"),
                         DEFAULT_MAX_RESULT_CHARS,
                     )
                 } else {
@@ -312,7 +316,15 @@ class DefaultAgentRuntime(
                             executor?.maxResultChars ?: DEFAULT_MAX_RESULT_CHARS,
                         )
                     } else {
-                        runTool(call, request, events, recorder)
+                        recordLedger(runId, call, ToolLedgerState.EXECUTING, null)
+                        val toolOutcome = runTool(call, request, events, recorder)
+                        recordLedger(
+                            runId,
+                            call,
+                            ledgerStateOf(toolOutcome.result),
+                            toolOutcome.result.contentOrNull()?.take(LEDGER_SUMMARY_MAX_CHARS),
+                        )
+                        toolOutcome
                     }
                 }
                 events.emit(AgentEvent.ToolFinished(runId, outcome.result))
@@ -354,7 +366,7 @@ class DefaultAgentRuntime(
         val denial: String? = when (val decision = policyEngine.check(PolicyRequest(spec, call, caller, session))) {
             PolicyDecision.Allow -> null
             PolicyDecision.Deny -> "policy denied"
-            is PolicyDecision.Ask -> askApproval(decision.prompt, spec.name, session, events, recorder)
+            is PolicyDecision.Ask -> askApproval(decision.prompt, spec.name, session, runId, events, recorder)
         }
         if (denial != null) {
             return ToolOutcome(ToolResult.Denied(call.callId, denial), executor.maxResultChars)
@@ -363,14 +375,42 @@ class DefaultAgentRuntime(
         return ToolOutcome(result, executor.maxResultChars)
     }
 
+    private suspend fun recordLedger(
+        runId: String,
+        call: ToolCall,
+        state: ToolLedgerState,
+        summary: String?,
+    ) {
+        val ledger = toolLedger ?: return
+        val entry = ToolLedgerEntry(
+            runId = runId,
+            callId = call.callId,
+            toolName = call.name,
+            state = state,
+            updatedAt = clock(),
+            resultSummary = summary,
+        )
+        runCatching { ledger.record(entry) }.onFailure { error ->
+            if (error is CancellationException) throw error
+        }
+    }
+
+    private fun ledgerStateOf(result: ToolResult): ToolLedgerState = when (result) {
+        is ToolResult.Success -> ToolLedgerState.SUCCEEDED
+        is ToolResult.Denied -> ToolLedgerState.DENIED
+        is ToolResult.Failure -> ToolLedgerState.FAILED
+        is ToolResult.Progress -> ToolLedgerState.EXECUTING
+    }
+
     private suspend fun askApproval(
         prompt: String,
         toolName: String,
         session: SessionKey,
+        runId: String,
         events: MutableSharedFlow<AgentEvent>,
         recorder: RunRecorder,
     ): String? {
-        val approval = ApprovalRequest(idFactory(), session, prompt, toolName)
+        val approval = ApprovalRequest(idFactory(), session, prompt, toolName, runId)
         recorder.state(CoreRunState.AWAITING_APPROVAL)
         events.emit(AgentEvent.ApprovalAsked(approval.id, toolName))
         return try {
@@ -535,5 +575,6 @@ class DefaultAgentRuntime(
         const val MAX_CONSECUTIVE_TOOL_FAILURES: Int = 3
         const val TOOL_FAILURE_EXHAUSTED_REASON: String = "工具连续失败次数超过上限"
         const val MAX_TURNS_TRUNCATION_NOTICE: String = "\n[已达最大轮数上限，本次运行被提前结束]"
+        const val LEDGER_SUMMARY_MAX_CHARS: Int = 512
     }
 }

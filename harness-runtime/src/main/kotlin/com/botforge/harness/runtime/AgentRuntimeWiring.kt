@@ -10,6 +10,7 @@ import com.botforge.harness.core.PolicyEngine
 import com.botforge.harness.core.SkillRegistry
 import com.botforge.harness.core.SpillStore
 import com.botforge.harness.core.TaskStore
+import com.botforge.harness.core.ToolExecutionLedger
 import com.botforge.harness.core.ToolRegistry
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -40,6 +41,7 @@ object HarnessRuntime {
         approvalTimeoutMs: Long = DefaultAgentRuntime.DEFAULT_APPROVAL_TIMEOUT_MS,
         scope: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.IO),
         eventSink: AgentEventSink? = null,
+        toolLedger: ToolExecutionLedger? = null,
     ): DefaultAgentRuntime = DefaultAgentRuntime(
         modelGateway = modelGateway,
         toolRegistry = toolRegistry,
@@ -63,6 +65,7 @@ object HarnessRuntime {
         maxOutputTokens = maxOutputTokens,
         taskStore = taskStore,
         eventSink = eventSink,
+        toolLedger = toolLedger,
     )
 
     fun scheduler(

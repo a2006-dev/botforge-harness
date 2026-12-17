@@ -17,6 +17,8 @@ class PluginInstaller(
     private val builtinIds: Set<String> = emptySet(),
     private val fetcher: (String) -> ByteArray = MarketIndexClient.defaultFetcher(),
     private val clock: () -> Long = { System.currentTimeMillis() },
+    private val maxEntries: Int = DEFAULT_MAX_ENTRIES,
+    private val maxTotalBytes: Long = DEFAULT_MAX_TOTAL_BYTES,
 ) {
 
     fun install(entry: MarketEntry): MarketInstallResult {
@@ -53,6 +55,12 @@ class PluginInstaller(
             }
             val sourceDir = manifestFile.parent ?: tempDir
             val target = pluginsRoot.resolve(id)
+            if (manifest.id != id) {
+                return MarketInstallResult.Rejected(id, "插件 id 不匹配: 期望 $id, 实际 ${manifest.id}")
+            }
+            if (manifest.version.isNotBlank() && entry.version.isNotBlank() && manifest.version != entry.version) {
+                return MarketInstallResult.Rejected(id, "插件版本不匹配: 期望 ${entry.version}, 实际 ${manifest.version}")
+            }
             replaceDirectory(sourceDir, target)
             val version = manifest.version.ifBlank { entry.version }
             return MarketInstallResult.Installed(id, version, target.toString())
@@ -115,7 +123,7 @@ class PluginInstaller(
                 val name = dir.fileName.toString()
                 if (name.startsWith(".")) continue
                 if (!Files.isDirectory(dir)) continue
-                if (Files.isRegularFile(dir.resolve(PluginDirectoryScanner.manifestFileName))) names += name
+                if (Files.isRegularFile(dir.resolve(PluginDirectoryScanner.manifestFileName))) names.add(name)
             }
         } finally {
             stream.close()
@@ -133,17 +141,40 @@ class PluginInstaller(
 
     private fun extractZip(bytes: ByteArray, tempDir: Path) {
         val root = tempDir.toAbsolutePath().normalize()
+        val seen = HashSet<String>()
+        var entryCount = 0
+        var totalBytes = 0L
         val zip = ZipInputStream(ByteArrayInputStream(bytes))
         try {
             var entry = zip.nextEntry
             while (entry != null) {
-                val dest = root.resolve(entry.name).normalize()
-                if (!dest.startsWith(root)) throw IOException("zip 包含非法路径: ${entry.name}")
+                entryCount += 1
+                if (entryCount > maxEntries) throw IOException("zip 条目数量超出限制: $maxEntries")
+                val name = entry.name
+                if (name.isBlank()) throw IOException("zip 包含非法路径: $name")
+                val dest = root.resolve(name).normalize()
+                if (!dest.startsWith(root)) throw IOException("zip 包含非法路径: $name")
+                val key = root.relativize(dest).toString()
+                if (!seen.add(key)) throw IOException("zip 包含重复条目: $name")
                 if (entry.isDirectory) {
                     Files.createDirectories(dest)
                 } else {
                     dest.parent?.let { Files.createDirectories(it) }
-                    Files.copy(zip, dest, StandardCopyOption.REPLACE_EXISTING)
+                    val buffer = ByteArray(copyBufferSize)
+                    val out = Files.newOutputStream(dest)
+                    try {
+                        while (true) {
+                            val read = zip.read(buffer)
+                            if (read < 0) break
+                            totalBytes += read
+                            if (totalBytes > maxTotalBytes) {
+                                throw IOException("zip 解压大小超出限制: $maxTotalBytes")
+                            }
+                            out.write(buffer, 0, read)
+                        }
+                    } finally {
+                        out.close()
+                    }
                 }
                 zip.closeEntry()
                 entry = zip.nextEntry
@@ -255,5 +286,8 @@ class PluginInstaller(
 
     companion object {
         const val configFileName: String = "config.json"
+        const val DEFAULT_MAX_ENTRIES: Int = 2048
+        const val DEFAULT_MAX_TOTAL_BYTES: Long = 32L * 1024 * 1024
+        private const val copyBufferSize: Int = 8 * 1024
     }
 }

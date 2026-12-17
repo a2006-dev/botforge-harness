@@ -24,6 +24,7 @@ data class ApprovalRequest(
     val session: SessionKey,
     val prompt: String,
     val toolName: String,
+    val runId: String = "",
 )
 
 sealed interface ApprovalResult {
