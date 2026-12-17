@@ -1,10 +1,12 @@
 package com.botforge.harness.runtime
 
+import com.botforge.harness.core.ApprovalPolicy
 import com.botforge.harness.core.DefaultSystemPromptBuilder
 import com.botforge.harness.core.MemoryAdapter
 import com.botforge.harness.core.ModelGateway
 import com.botforge.harness.core.ModelProvider
 import com.botforge.harness.core.PromptSection
+import com.botforge.harness.core.SessionKey
 import com.botforge.harness.core.SkillRegistry
 import com.botforge.harness.core.TaskStore
 import com.botforge.harness.core.ToolRegistry
@@ -16,7 +18,9 @@ import com.botforge.harness.memory.MemoryEngineAdapter
 import com.botforge.harness.memory.MemoryEnginePort
 import com.botforge.harness.model.ClaudeProvider
 import com.botforge.harness.model.DefaultModelGateway
+import com.botforge.harness.model.DefaultModelProviderFactory
 import com.botforge.harness.model.OpenAiCompatibleProvider
+import com.botforge.harness.model.ResolvedModelConfig
 import com.botforge.harness.plugins.BuiltinServices
 import com.botforge.harness.plugins.DefaultPluginManager
 import com.botforge.harness.plugins.PluginEnvironment
@@ -54,6 +58,7 @@ data class HarnessConfig(
     val pluginsDir: Path? = null,
     val memoryEngine: MemoryEnginePort? = null,
     val mcpServers: List<McpServerConfig> = emptyList(),
+    val resolvedModelConfig: ResolvedModelConfig? = null,
 )
 
 class AssembledHarness(
@@ -65,6 +70,7 @@ class AssembledHarness(
     val mcpBridge: McpToolBridge,
     val skillRegistry: SkillRegistry,
     val subagentManager: DefaultSubagentManager,
+    val approvalService: DefaultApprovalService,
     private val memoryAdapter: MemoryAdapter,
     private val scope: CoroutineScope,
 ) {
@@ -115,7 +121,7 @@ object HarnessAssembly {
         val systemPromptBuilder = buildSystemPromptBuilder(config)
         val toolRegistry = DefaultToolRegistry()
         val skillRegistry = BuiltinSkills.registry(SkillDirectoryLoader(config.baseDir.resolve(SKILLS_DIR_NAME)))
-        val policyEngine = DefaultPolicyEngine()
+        val policyEngine = DefaultPolicyEngine(config.approvalPolicy)
         val approvalService = DefaultApprovalService(config.approvalTimeoutMs)
         val tokenMeter = DefaultTokenMeter()
         val resultPruner = DefaultToolResultPruner()
@@ -191,6 +197,7 @@ object HarnessAssembly {
             mcpBridge = mcpBridge,
             skillRegistry = skillRegistry,
             subagentManager = subagentManager,
+            approvalService = approvalService,
             memoryAdapter = memoryAdapter,
             scope = scope,
         )
@@ -206,6 +213,8 @@ object HarnessAssembly {
         val supplied = config.modelGateway
         if (supplied != null) return supplied
         if (config.providers.isNotEmpty()) return DefaultModelGateway(config.providers)
+        val resolved = config.resolvedModelConfig
+        if (resolved != null) return DefaultModelGateway(listOf(DefaultModelProviderFactory.create(resolved)))
         require(config.baseUrl.isNotBlank()) {
             "HarnessConfig 需要 modelGateway、providers 或 baseUrl 之一"
         }

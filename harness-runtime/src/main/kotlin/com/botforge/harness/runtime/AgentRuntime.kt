@@ -302,7 +302,7 @@ class DefaultAgentRuntime(
                             executor?.maxResultChars ?: DEFAULT_MAX_RESULT_CHARS,
                         )
                     } else {
-                        runTool(call, request, events)
+                        runTool(call, request, events, recorder)
                     }
                 }
                 events.emit(AgentEvent.ToolFinished(runId, outcome.result))
@@ -329,6 +329,7 @@ class DefaultAgentRuntime(
         call: ToolCall,
         request: RunRequest,
         events: MutableSharedFlow<AgentEvent>,
+        recorder: RunRecorder,
     ): ToolOutcome {
         val runId = request.runId
         val session = request.session
@@ -343,7 +344,7 @@ class DefaultAgentRuntime(
         val denial: String? = when (val decision = policyEngine.check(PolicyRequest(spec, call, caller, session))) {
             PolicyDecision.Allow -> null
             PolicyDecision.Deny -> "policy denied"
-            is PolicyDecision.Ask -> askApproval(decision.prompt, spec.name, session, events)
+            is PolicyDecision.Ask -> askApproval(decision.prompt, spec.name, session, events, recorder)
         }
         if (denial != null) {
             return ToolOutcome(ToolResult.Denied(call.callId, denial), executor.maxResultChars)
@@ -357,12 +358,18 @@ class DefaultAgentRuntime(
         toolName: String,
         session: SessionKey,
         events: MutableSharedFlow<AgentEvent>,
+        recorder: RunRecorder,
     ): String? {
         val approval = ApprovalRequest(idFactory(), session, prompt, toolName)
+        recorder.state(CoreRunState.AWAITING_APPROVAL)
         events.emit(AgentEvent.ApprovalAsked(approval.id, toolName))
-        val outcome = approvalService.requestApproval(approval, approvalTimeoutMs)
-        events.emit(AgentEvent.ApprovalDecided(approval.id, toolName, outcome))
-        return if (outcome.isApproved) null else outcome.rejectReason()
+        return try {
+            val outcome = approvalService.requestApproval(approval, approvalTimeoutMs)
+            events.emit(AgentEvent.ApprovalDecided(approval.id, toolName, outcome))
+            if (outcome.isApproved) null else outcome.rejectReason()
+        } finally {
+            withContext(NonCancellable) { recorder.state(CoreRunState.RUNNING) }
+        }
     }
 
     private suspend fun executeTool(
@@ -474,6 +481,10 @@ class DefaultAgentRuntime(
                     pendingToolCalls = emptyList(),
                 )
             }
+        }
+
+        suspend fun state(state: CoreRunState) {
+            persist { it.copy(state = state) }
         }
 
         suspend fun finish(state: CoreRunState) {
