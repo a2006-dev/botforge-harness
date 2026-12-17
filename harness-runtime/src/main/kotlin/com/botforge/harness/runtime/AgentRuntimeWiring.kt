@@ -3,6 +3,7 @@ package com.botforge.harness.runtime
 import com.botforge.harness.core.AgentRuntime
 import com.botforge.harness.core.AgentEventSink
 import com.botforge.harness.core.ApprovalService
+import com.botforge.harness.core.ApprovalStore
 import com.botforge.harness.core.DefaultSystemPromptBuilder
 import com.botforge.harness.core.MemoryAdapter
 import com.botforge.harness.core.ModelGateway
@@ -75,10 +76,12 @@ object HarnessRuntime {
         runtimeProvider: () -> AgentRuntime,
         approvalTimeoutMs: Long = DefaultAgentRuntime.DEFAULT_APPROVAL_TIMEOUT_MS,
         toolLedger: ToolExecutionLedger? = null,
+        approvalStore: ApprovalStore? = null,
     ): DefaultScheduler = DefaultScheduler(
         taskStore = taskStore,
         runtimeProvider = runtimeProvider,
         approvalTimeoutMs = approvalTimeoutMs,
         toolLedger = toolLedger,
+        approvalStore = approvalStore,
     )
 }

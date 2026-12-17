@@ -10,4 +10,5 @@ data class RecoveryReport(
     val recovered: List<String>,
     val awaitingApproval: List<String>,
     val skipped: List<String>,
+    val decidedResumed: Int = 0,
 )

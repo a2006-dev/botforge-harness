@@ -80,6 +80,24 @@ class ApprovalStoreSqlite(
         }
     }
 
+    override suspend fun findByRun(runId: String): List<ApprovalRecord> = withContext(Dispatchers.IO) {
+        readableDatabase.query(
+            TABLE_APPROVALS,
+            COLUMNS,
+            "$COL_RUN_ID = ?",
+            arrayOf(runId),
+            null,
+            null,
+            "$COL_CREATED_AT ASC, $COL_APPROVAL_ID ASC",
+        ).use { cursor ->
+            val result = ArrayList<ApprovalRecord>(cursor.count)
+            while (cursor.moveToNext()) {
+                result.add(readRecord(cursor))
+            }
+            result
+        }
+    }
+
     override suspend fun decide(approvalId: String, state: ApprovalState, decidedAt: Long): Boolean =
         withContext(Dispatchers.IO) {
             val values = ContentValues().apply {

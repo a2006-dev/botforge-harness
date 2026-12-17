@@ -90,7 +90,7 @@ private fun awaitingApprovalRecord(): RunRecord {
     )
 }
 
-class SchedulerApprovalRecoveryTest {
+class SchedulerRecoveryTest {
 
     @Test
     fun expiredApprovalIsResumedAndDroppedFromAwaitingList() = runBlocking<Unit> {

@@ -1,6 +1,8 @@
 package com.botforge.harness.runtime
 
 import com.botforge.harness.core.AgentRuntime
+import com.botforge.harness.core.ApprovalState
+import com.botforge.harness.core.ApprovalStore
 import com.botforge.harness.core.InboundMessage
 import com.botforge.harness.core.RecoveryReport
 import com.botforge.harness.core.RunHandle
@@ -29,6 +31,7 @@ class DefaultScheduler(
     private val idFactory: () -> String = { UUID.randomUUID().toString() },
     private val approvalTimeoutMs: Long = DefaultAgentRuntime.DEFAULT_APPROVAL_TIMEOUT_MS,
     private val toolLedger: ToolExecutionLedger? = null,
+    private val approvalStore: ApprovalStore? = null,
 ) : Scheduler {
 
     private val active = ConcurrentHashMap<String, RunHandle>()
@@ -39,6 +42,7 @@ class DefaultScheduler(
         val recovered = mutableListOf<String>()
         val awaitingApproval = mutableListOf<String>()
         val skipped = mutableListOf<String>()
+        var decidedResumed = 0
         val incomplete = taskStore.findIncomplete()
         for (record in incomplete) {
             when (record.state) {
@@ -55,10 +59,19 @@ class DefaultScheduler(
                 }
                 RunState.AWAITING_APPROVAL -> {
                     val expired = approvalExpired(record)
-                    val note = if (expired) APPROVAL_TIMEOUT_NOTE else APPROVAL_PENDING_NOTE
+                    val decision = lookupApprovalDecision(record.runId)
+                    val decided = decision == ApprovalState.APPROVED || decision == ApprovalState.DENIED
+                    val note = when (decision) {
+                        ApprovalState.APPROVED -> APPROVAL_GRANTED_NOTE
+                        ApprovalState.DENIED -> APPROVAL_DENIED_NOTE
+                        ApprovalState.EXPIRED -> APPROVAL_TIMEOUT_NOTE
+                        else -> if (expired) APPROVAL_TIMEOUT_NOTE else APPROVAL_PENDING_NOTE
+                    }
+                    val stillAwaiting = !decided && decision != ApprovalState.EXPIRED && !expired
                     if (start(record, note)) {
                         recovered.add(record.runId)
-                        if (!expired) awaitingApproval.add(record.runId)
+                        if (decided) decidedResumed += 1
+                        if (stillAwaiting) awaitingApproval.add(record.runId)
                     } else {
                         skipped.add(record.runId)
                     }
@@ -70,6 +83,7 @@ class DefaultScheduler(
             recovered = recovered.toList(),
             awaitingApproval = awaitingApproval.toList(),
             skipped = skipped.toList(),
+            decidedResumed = decidedResumed,
         )
     }
 
@@ -128,6 +142,23 @@ class DefaultScheduler(
         } catch (error: Throwable) {
             emptyList()
         }
+    }
+
+    private suspend fun lookupApprovalDecision(runId: String): ApprovalState? {
+        val store = approvalStore ?: return null
+        val records = try {
+            store.findByRun(runId)
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (error: Throwable) {
+            return null
+        }
+        val scoped = records.filter { record -> record.runId == runId }
+        if (scoped.any { record -> record.state == ApprovalState.APPROVED }) return ApprovalState.APPROVED
+        if (scoped.any { record -> record.state == ApprovalState.DENIED }) return ApprovalState.DENIED
+        if (scoped.any { record -> record.state == ApprovalState.EXPIRED }) return ApprovalState.EXPIRED
+        if (scoped.any { record -> record.state == ApprovalState.PENDING }) return ApprovalState.PENDING
+        return null
     }
 
     private fun buildRequest(
@@ -212,5 +243,11 @@ class DefaultScheduler(
         const val APPROVAL_PENDING_NOTE: String =
             "中断前有一个工具调用在等待用户审批，审批仍未超时：如需该调用，请原样重新发起，让用户重新审批，" +
                 "不要假定它已执行。"
+        const val APPROVAL_GRANTED_NOTE: String =
+            "中断前有一个工具调用在等待用户审批，用户已批准该调用：可以按原参数直接执行该调用，" +
+                "不要再次请求审批，也不要重复执行已经成功的部分。"
+        const val APPROVAL_DENIED_NOTE: String =
+            "中断前有一个工具调用在等待用户审批，用户已拒绝该调用：不要重试该调用，也不要假定它已执行，" +
+                "请改用其他方式继续完成任务，或向用户说明后结束。"
     }
 }

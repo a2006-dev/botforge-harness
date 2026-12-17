@@ -17,6 +17,8 @@ interface ApprovalStore {
     suspend fun create(record: ApprovalRecord)
     suspend fun get(approvalId: String): ApprovalRecord?
     suspend fun findPending(): List<ApprovalRecord>
+    suspend fun findByRun(runId: String): List<ApprovalRecord> =
+        findPending().filter { record -> record.runId == runId }
     suspend fun decide(approvalId: String, state: ApprovalState, decidedAt: Long): Boolean
     suspend fun delete(approvalId: String)
 }

@@ -214,6 +214,7 @@ object HarnessAssembly {
             runtimeProvider = { runtime },
             approvalTimeoutMs = config.approvalTimeoutMs,
             toolLedger = config.toolLedger,
+            approvalStore = config.approvalStore,
         )
         val eventBusService = EventBusService()
         val pluginStorage = PluginStorage(config.baseDir.resolve(PLUGIN_DATA_DIR_NAME))
