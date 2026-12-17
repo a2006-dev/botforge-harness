@@ -146,7 +146,10 @@ object HarnessAssembly {
         val toolRegistry = DefaultToolRegistry()
         val skillRegistry = BuiltinSkills.registry(SkillDirectoryLoader(config.baseDir.resolve(SKILLS_DIR_NAME)))
         val policyEngine = DefaultPolicyEngine(config.approvalPolicy)
-        val approvalService = DefaultApprovalService(config.approvalTimeoutMs)
+        val approvalService = DefaultApprovalService(
+            defaultTimeoutMs = config.approvalTimeoutMs,
+            store = config.approvalStore,
+        )
         val tokenMeter = DefaultTokenMeter()
         val resultPruner = DefaultToolResultPruner()
         val spillStore = FilesSpillStore(config.baseDir.resolve(SPILL_DIR_NAME).toFile())

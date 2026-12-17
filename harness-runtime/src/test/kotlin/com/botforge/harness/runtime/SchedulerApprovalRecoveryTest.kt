@@ -99,12 +99,12 @@ private class FakeApprovalStore(initial: List<ApprovalRecord>) : ApprovalStore {
     override suspend fun findPending(): List<ApprovalRecord> =
         records.values
             .filter { it.state == ApprovalState.PENDING }
-            .sortedWith(compareBy({ it.createdAt }, { it.approvalId }))
+            .sortedWith(compareBy<ApprovalRecord>({ it.createdAt }, { it.approvalId }))
 
     override suspend fun findByRun(runId: String): List<ApprovalRecord> =
         records.values
             .filter { it.runId == runId }
-            .sortedWith(compareBy({ it.createdAt }, { it.approvalId }))
+            .sortedWith(compareBy<ApprovalRecord>({ it.createdAt }, { it.approvalId }))
 
     override suspend fun decide(approvalId: String, state: ApprovalState, decidedAt: Long): Boolean {
         val existing = records[approvalId] ?: return false
