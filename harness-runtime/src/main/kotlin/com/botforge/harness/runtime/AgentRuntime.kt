@@ -91,6 +91,7 @@ class DefaultAgentRuntime(
     private val temperature: Double? = null,
     private val maxOutputTokens: Int? = null,
     private val taskStore: TaskStore? = null,
+    private val attachmentStore: AttachmentStore? = null,
 ) : AgentRuntime {
 
     private val runs = ConcurrentHashMap<String, RunState>()
@@ -167,7 +168,13 @@ class DefaultAgentRuntime(
         val caller = request.input.sender
         events.emit(AgentEvent.RunStarted(runId, session))
         recorder.start()
-        memoryAdapter.appendUserMessage(session, request.input.text, request.input.messageId)
+        val store = attachmentStore
+        val userMessageText = if (request.input.attachments.isNotEmpty() && store != null) {
+            request.input.text + "\n\n[附件]\n" + store.describe(request.input.attachments)
+        } else {
+            request.input.text
+        }
+        memoryAdapter.appendUserMessage(session, userMessageText, request.input.messageId)
         val tools = toolRegistry.list()
         val skills: List<Skill> = try {
             skillRegistry?.match(request.input.text) ?: emptyList()
