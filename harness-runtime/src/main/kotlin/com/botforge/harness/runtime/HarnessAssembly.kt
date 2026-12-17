@@ -59,6 +59,7 @@ data class HarnessConfig(
     val memoryEngine: MemoryEnginePort? = null,
     val mcpServers: List<McpServerConfig> = emptyList(),
     val resolvedModelConfig: ResolvedModelConfig? = null,
+    val approvalPolicy: (SessionKey) -> ApprovalPolicy = { ApprovalPolicy.ASK },
 )
 
 class AssembledHarness(
