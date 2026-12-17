@@ -6,8 +6,12 @@ import android.database.Cursor
 import android.database.sqlite.SQLiteDatabase
 import android.database.sqlite.SQLiteOpenHelper
 import com.botforge.harness.core.SessionKey
+import com.botforge.harness.core.ToolCall
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import kotlinx.serialization.decodeFromString
+import kotlinx.serialization.encodeToString
+import kotlinx.serialization.json.Json
 
 data class StoredMemoryMessage(
     val session: SessionKey,
@@ -16,6 +20,7 @@ data class StoredMemoryMessage(
     val text: String,
     val toolCallId: String? = null,
     val createdAt: Long = 0L,
+    val toolCalls: List<ToolCall> = emptyList(),
 )
 
 interface MemoryMessageStore {
@@ -34,7 +39,9 @@ class MemoryStoreSqlite(
     }
 
     override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
-        createTable(db)
+        if (oldVersion < 2) {
+            db.execSQL("ALTER TABLE $TABLE_MESSAGES ADD COLUMN $COL_TOOL_CALL_JSON TEXT")
+        }
     }
 
     override fun onDowngrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
@@ -80,6 +87,7 @@ class MemoryStoreSqlite(
                 $COL_ROLE TEXT NOT NULL,
                 $COL_TEXT TEXT NOT NULL,
                 $COL_TOOL_CALL_ID TEXT,
+                $COL_TOOL_CALL_JSON TEXT,
                 $COL_CREATED_AT INTEGER NOT NULL
             )
             """.trimIndent(),
@@ -95,6 +103,7 @@ class MemoryStoreSqlite(
         put(COL_ROLE, message.role)
         put(COL_TEXT, message.text)
         put(COL_TOOL_CALL_ID, message.toolCallId)
+        put(COL_TOOL_CALL_JSON, json.encodeToString(message.toolCalls))
         put(COL_CREATED_AT, message.createdAt)
     }
 
@@ -103,6 +112,7 @@ class MemoryStoreSqlite(
         val session = SessionKeyCodec.decode(rawSession)
             ?: throw IllegalStateException("malformed session_key: $rawSession")
         val toolCallIdIndex = cursor.getColumnIndexOrThrow(COL_TOOL_CALL_ID)
+        val toolCallsJsonIndex = cursor.getColumnIndexOrThrow(COL_TOOL_CALL_JSON)
         return StoredMemoryMessage(
             session = session,
             messageId = cursor.getString(cursor.getColumnIndexOrThrow(COL_MESSAGE_ID)),
@@ -110,12 +120,20 @@ class MemoryStoreSqlite(
             text = cursor.getString(cursor.getColumnIndexOrThrow(COL_TEXT)),
             toolCallId = if (cursor.isNull(toolCallIdIndex)) null else cursor.getString(toolCallIdIndex),
             createdAt = cursor.getLong(cursor.getColumnIndexOrThrow(COL_CREATED_AT)),
+            toolCalls = decodeToolCalls(
+                if (cursor.isNull(toolCallsJsonIndex)) null else cursor.getString(toolCallsJsonIndex),
+            ),
         )
+    }
+
+    private fun decodeToolCalls(raw: String?): List<ToolCall> {
+        if (raw.isNullOrBlank()) return emptyList()
+        return json.decodeFromString<List<ToolCall>>(raw)
     }
 
     companion object {
         const val DATABASE_NAME = "harness-memory.db"
-        const val SCHEMA_VERSION = 1
+        const val SCHEMA_VERSION = 2
 
         const val TABLE_MESSAGES = "memory_messages"
         const val COL_SEQUENCE = "sequence"
@@ -124,7 +142,13 @@ class MemoryStoreSqlite(
         const val COL_ROLE = "role"
         const val COL_TEXT = "message_text"
         const val COL_TOOL_CALL_ID = "tool_call_id"
+        const val COL_TOOL_CALL_JSON = "tool_call_json"
         const val COL_CREATED_AT = "created_at"
+
+        private val json: Json = Json {
+            ignoreUnknownKeys = true
+            encodeDefaults = true
+        }
 
         private val COLUMNS = arrayOf(
             COL_SEQUENCE,
@@ -133,6 +157,7 @@ class MemoryStoreSqlite(
             COL_ROLE,
             COL_TEXT,
             COL_TOOL_CALL_ID,
+            COL_TOOL_CALL_JSON,
             COL_CREATED_AT,
         )
     }

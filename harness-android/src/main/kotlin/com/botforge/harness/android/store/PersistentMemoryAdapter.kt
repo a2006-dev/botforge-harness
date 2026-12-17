@@ -5,6 +5,7 @@ import com.botforge.harness.core.ContextRequest
 import com.botforge.harness.core.ContextResult
 import com.botforge.harness.core.MemoryAdapter
 import com.botforge.harness.core.SessionKey
+import com.botforge.harness.core.ToolCall
 
 class PersistentMemoryAdapter(
     private val store: MemoryMessageStore,
@@ -19,6 +20,25 @@ class PersistentMemoryAdapter(
         store.append(StoredMemoryMessage(session, messageId, ASSISTANT_ROLE, text, null, clock()))
     }
 
+    override suspend fun appendAssistantToolCalls(
+        session: SessionKey,
+        text: String,
+        toolCalls: List<ToolCall>,
+        messageId: String,
+    ) {
+        store.append(
+            StoredMemoryMessage(
+                session = session,
+                messageId = messageId,
+                role = ASSISTANT_ROLE,
+                text = text,
+                toolCallId = null,
+                createdAt = clock(),
+                toolCalls = toolCalls,
+            ),
+        )
+    }
+
     override suspend fun appendToolMessage(session: SessionKey, callId: String, result: String) {
         store.append(StoredMemoryMessage(session, callId, TOOL_ROLE, result, callId, clock()))
     }
@@ -27,7 +47,7 @@ class PersistentMemoryAdapter(
         val parts = mutableListOf<String>()
         if (request.systemPrompt.isNotBlank()) parts.add(request.systemPrompt)
         for (message in store.read(session)) {
-            parts.add("${message.role}: ${message.text}")
+            parts.add(renderLine(message))
         }
         return ContextResult(renderedPrompt = parts.joinToString("\n\n"), contextUsage = 0.0)
     }
@@ -40,6 +60,13 @@ class PersistentMemoryAdapter(
 
     override suspend fun close() {
         store.closeStore()
+    }
+
+    private fun renderLine(message: StoredMemoryMessage): String {
+        val line = "${message.role}: ${message.text}"
+        if (message.toolCalls.isEmpty()) return line
+        val rendered = message.toolCalls.joinToString(", ") { "${it.callId}:${it.name}" }
+        return "$line [tool_calls: $rendered]"
     }
 
     private companion object {

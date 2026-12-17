@@ -18,6 +18,7 @@ data class MemoryMessage(
     val content: String = "",
     val toolCallId: String? = null,
     val toolName: String? = null,
+    val toolCallsJson: String? = null,
 )
 
 data class MessageRecord(

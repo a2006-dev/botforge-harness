@@ -274,7 +274,11 @@ class DefaultAgentRuntime(
                 memoryAdapter.appendUserMessage(session, EMPTY_RESPONSE_CORRECTION, idFactory())
                 continue
             }
-            memoryAdapter.appendAssistantMessage(session, text, idFactory())
+            if (toolCalls.isEmpty()) {
+                memoryAdapter.appendAssistantMessage(session, text, idFactory())
+            } else {
+                memoryAdapter.appendAssistantToolCalls(session, text, toolCalls, idFactory())
+            }
             lastText = text
             if (toolCalls.isEmpty()) {
                 recorder.turn(turn, text)

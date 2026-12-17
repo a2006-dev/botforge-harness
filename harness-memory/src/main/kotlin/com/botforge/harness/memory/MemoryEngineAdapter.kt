@@ -5,6 +5,9 @@ import com.botforge.harness.core.ContextRequest
 import com.botforge.harness.core.ContextResult
 import com.botforge.harness.core.MemoryAdapter
 import com.botforge.harness.core.SessionKey
+import com.botforge.harness.core.ToolCall
+import kotlinx.serialization.encodeToString
+import kotlinx.serialization.json.Json
 
 class MemoryEngineAdapter(
     private val engine: MemoryEnginePort,
@@ -31,6 +34,24 @@ class MemoryEngineAdapter(
                 role = MemoryRole.ASSISTANT,
                 type = MemoryMessageType.TEXT,
                 content = text,
+            ),
+        )
+    }
+
+    override suspend fun appendAssistantToolCalls(
+        session: SessionKey,
+        text: String,
+        toolCalls: List<ToolCall>,
+        messageId: String,
+    ) {
+        engine.appendMessage(
+            SessionScopeIds.of(session),
+            MemoryMessage(
+                messageId = messageId,
+                role = MemoryRole.ASSISTANT,
+                type = MemoryMessageType.TEXT,
+                content = text,
+                toolCallsJson = Json.encodeToString(toolCalls),
             ),
         )
     }
