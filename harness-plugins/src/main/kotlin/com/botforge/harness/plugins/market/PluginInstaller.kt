@@ -19,6 +19,8 @@ class PluginInstaller(
     private val clock: () -> Long = { System.currentTimeMillis() },
     private val maxEntries: Int = DEFAULT_MAX_ENTRIES,
     private val maxTotalBytes: Long = DEFAULT_MAX_TOTAL_BYTES,
+    private val maxEntryBytes: Long = DEFAULT_MAX_ENTRY_BYTES,
+    private val requireChecksum: Boolean = true,
 ) {
 
     fun install(entry: MarketEntry): MarketInstallResult {
@@ -32,6 +34,9 @@ class PluginInstaller(
         } catch (error: Exception) {
             return MarketInstallResult.Failed(id, "下载失败: ${describe(error)}")
         }
+        if (requireChecksum && entry.sha256.isBlank()) {
+            return MarketInstallResult.Rejected(id, "缺少 sha256 校验值")
+        }
         if (entry.sha256.isNotBlank() && !entry.sha256.equals(sha256Hex(bytes), ignoreCase = true)) {
             return MarketInstallResult.Rejected(id, "sha256 不匹配")
         }
@@ -41,6 +46,7 @@ class PluginInstaller(
             deleteRecursively(tempDir)
             Files.createDirectories(tempDir)
             extractZip(bytes, tempDir)
+            rejectSymbolicLinks(tempDir)
             val manifestFile = findManifest(tempDir)
                 ?: return MarketInstallResult.Failed(id, "缺少 ${PluginDirectoryScanner.manifestFileName}")
             val manifest = try {
@@ -159,14 +165,22 @@ class PluginInstaller(
                 if (entry.isDirectory) {
                     Files.createDirectories(dest)
                 } else {
+                    if (entry.size > maxEntryBytes) {
+                        throw IOException("单个文件解压大小超出限制: $maxEntryBytes")
+                    }
                     dest.parent?.let { Files.createDirectories(it) }
                     val buffer = ByteArray(copyBufferSize)
+                    var entryBytes = 0L
                     val out = Files.newOutputStream(dest)
                     try {
                         while (true) {
                             val read = zip.read(buffer)
                             if (read < 0) break
+                            entryBytes += read
                             totalBytes += read
+                            if (entryBytes > maxEntryBytes) {
+                                throw IOException("单个文件解压大小超出限制: $maxEntryBytes")
+                            }
                             if (totalBytes > maxTotalBytes) {
                                 throw IOException("zip 解压大小超出限制: $maxTotalBytes")
                             }
@@ -181,6 +195,21 @@ class PluginInstaller(
             }
         } finally {
             zip.close()
+        }
+    }
+
+    private fun rejectSymbolicLinks(root: Path) {
+        val paths = mutableListOf<Path>()
+        val stream = Files.walk(root)
+        try {
+            stream.forEach { paths.add(it) }
+        } finally {
+            stream.close()
+        }
+        paths.forEach { path ->
+            if (Files.isSymbolicLink(path)) {
+                throw IOException("zip 包含符号链接条目: " + root.relativize(path).toString())
+            }
         }
     }
 
@@ -288,6 +317,7 @@ class PluginInstaller(
         const val configFileName: String = "config.json"
         const val DEFAULT_MAX_ENTRIES: Int = 2048
         const val DEFAULT_MAX_TOTAL_BYTES: Long = 32L * 1024 * 1024
+        const val DEFAULT_MAX_ENTRY_BYTES: Long = 8L * 1024 * 1024
         private const val copyBufferSize: Int = 8 * 1024
     }
 }

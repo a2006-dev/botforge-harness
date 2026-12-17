@@ -42,6 +42,10 @@ private fun limitsDeleteTree(root: Path) {
     paths.forEach { Files.deleteIfExists(it) }
 }
 
+private fun limitsSha256(bytes: ByteArray): String =
+    java.security.MessageDigest.getInstance("SHA-256").digest(bytes)
+        .joinToString("") { (it.toInt() and 0xff).toString(16).padStart(2, '0') }
+
 class PluginInstallerLimitsTest {
 
     @Test
@@ -54,7 +58,7 @@ class PluginInstallerLimitsTest {
                 )
             )
             val installer = PluginInstaller(pluginsRoot = root, fetcher = { payload })
-            val entry = MarketEntry(id = "alpha", version = "1.0.0", url = "alpha.zip")
+            val entry = MarketEntry(id = "alpha", version = "1.0.0", url = "alpha.zip", sha256 = limitsSha256(payload))
             val result = installer.install(entry)
             val installed = result as? MarketInstallResult.Installed
                 ?: throw IllegalStateException("expected Installed but was $result")
@@ -79,7 +83,7 @@ class PluginInstallerLimitsTest {
                 )
             )
             val installer = PluginInstaller(pluginsRoot = root, fetcher = { payload })
-            val entry = MarketEntry(id = "alpha", version = "1.0.0", url = "alpha.zip")
+            val entry = MarketEntry(id = "alpha", version = "1.0.0", url = "alpha.zip", sha256 = limitsSha256(payload))
             val result = installer.install(entry)
             val rejected = result as? MarketInstallResult.Rejected
                 ?: throw IllegalStateException("expected Rejected but was $result")
@@ -103,7 +107,7 @@ class PluginInstallerLimitsTest {
                 )
             )
             val installer = PluginInstaller(pluginsRoot = root, fetcher = { payload })
-            val entry = MarketEntry(id = "alpha", version = "1.0.0", url = "alpha.zip")
+            val entry = MarketEntry(id = "alpha", version = "1.0.0", url = "alpha.zip", sha256 = limitsSha256(payload))
             val result = installer.install(entry)
             val rejected = result as? MarketInstallResult.Rejected
                 ?: throw IllegalStateException("expected Rejected but was $result")
@@ -125,7 +129,7 @@ class PluginInstallerLimitsTest {
             entries.add("c.txt" to "c".toByteArray(Charsets.UTF_8))
             val payload = limitsZipBytes(entries)
             val installer = PluginInstaller(pluginsRoot = root, fetcher = { payload }, maxEntries = 2)
-            val entry = MarketEntry(id = "alpha", version = "1.0.0", url = "alpha.zip")
+            val entry = MarketEntry(id = "alpha", version = "1.0.0", url = "alpha.zip", sha256 = limitsSha256(payload))
             val result = installer.install(entry)
             val failed = result as? MarketInstallResult.Failed
                 ?: throw IllegalStateException("expected Failed but was $result")
@@ -149,13 +153,87 @@ class PluginInstallerLimitsTest {
                 )
             )
             val installer = PluginInstaller(pluginsRoot = root, fetcher = { payload }, maxTotalBytes = 1024L)
-            val entry = MarketEntry(id = "alpha", version = "1.0.0", url = "alpha.zip")
+            val entry = MarketEntry(id = "alpha", version = "1.0.0", url = "alpha.zip", sha256 = limitsSha256(payload))
             val result = installer.install(entry)
             val failed = result as? MarketInstallResult.Failed
                 ?: throw IllegalStateException("expected Failed but was $result")
             assertEquals("alpha", failed.id)
             assertFalse(Files.exists(root.resolve("alpha")))
             assertTrue(installer.installed().isEmpty())
+        } finally {
+            limitsDeleteTree(root)
+        }
+    }
+
+    @Test
+    fun installRejectsPackageWithoutChecksum() {
+        val root = Files.createTempDirectory("plugin-installer-limits")
+        try {
+            val payload = limitsZipBytes(
+                listOf(
+                    "plugin.json" to limitsManifestJson("alpha", "1.0.0").toByteArray(Charsets.UTF_8),
+                )
+            )
+            val installer = PluginInstaller(pluginsRoot = root, fetcher = { payload })
+            val entry = MarketEntry(id = "alpha", version = "1.0.0", url = "alpha.zip")
+            val result = installer.install(entry)
+            val rejected = result as? MarketInstallResult.Rejected
+                ?: throw IllegalStateException("expected Rejected but was $result")
+            assertEquals("alpha", rejected.id)
+            assertFalse(Files.exists(root.resolve("alpha")))
+        } finally {
+            limitsDeleteTree(root)
+        }
+    }
+
+    @Test
+    fun installRejectsPackageWithWrongChecksum() {
+        val root = Files.createTempDirectory("plugin-installer-limits")
+        try {
+            val payload = limitsZipBytes(
+                listOf(
+                    "plugin.json" to limitsManifestJson("alpha", "1.0.0").toByteArray(Charsets.UTF_8),
+                )
+            )
+            val installer = PluginInstaller(pluginsRoot = root, fetcher = { payload })
+            val entry = MarketEntry(
+                id = "alpha",
+                version = "1.0.0",
+                url = "alpha.zip",
+                sha256 = "0".repeat(64),
+            )
+            val result = installer.install(entry)
+            val rejected = result as? MarketInstallResult.Rejected
+                ?: throw IllegalStateException("expected Rejected but was $result")
+            assertEquals("alpha", rejected.id)
+            assertFalse(Files.exists(root.resolve("alpha")))
+        } finally {
+            limitsDeleteTree(root)
+        }
+    }
+
+    @Test
+    fun installRejectsSingleEntryExceedingPerFileLimit() {
+        val root = Files.createTempDirectory("plugin-installer-limits")
+        try {
+            val big = ByteArray(8 * 1024) { 3.toByte() }
+            val payload = limitsZipBytes(
+                listOf(
+                    "plugin.json" to limitsManifestJson("alpha", "1.0.0").toByteArray(Charsets.UTF_8),
+                    "blob.bin" to big,
+                )
+            )
+            val installer = PluginInstaller(
+                pluginsRoot = root,
+                fetcher = { payload },
+                maxEntryBytes = 1024L,
+            )
+            val entry = MarketEntry(id = "alpha", version = "1.0.0", url = "alpha.zip", sha256 = limitsSha256(payload))
+            val result = installer.install(entry)
+            val failed = result as? MarketInstallResult.Failed
+                ?: throw IllegalStateException("expected Failed but was $result")
+            assertEquals("alpha", failed.id)
+            assertFalse(Files.exists(root.resolve("alpha")))
         } finally {
             limitsDeleteTree(root)
         }
