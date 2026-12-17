@@ -8,7 +8,16 @@ import android.widget.Button
 import android.widget.EditText
 import android.widget.LinearLayout
 import android.widget.TextView
+import com.botforge.harness.core.ChatType
+import com.botforge.harness.core.InboundMessage
+import com.botforge.harness.core.PlatformRole
 import com.botforge.harness.core.PrivilegeTier
+import com.botforge.harness.core.RunRequest
+import com.botforge.harness.core.RunResult
+import com.botforge.harness.core.SessionKey
+import com.botforge.harness.core.UserIdentity
+import kotlinx.coroutines.runBlocking
+import java.util.UUID
 
 class MainActivity : Activity() {
 
@@ -21,6 +30,12 @@ class MainActivity : Activity() {
     private lateinit var apiKeyInput: EditText
 
     private lateinit var modelNameInput: EditText
+
+    private lateinit var messageInput: EditText
+
+    private lateinit var sendButton: Button
+
+    private lateinit var replyView: TextView
 
     private lateinit var settings: HarnessSettings
 
@@ -98,6 +113,22 @@ class MainActivity : Activity() {
             startActivity(Intent(this, ApprovalActivity::class.java))
         }
 
+        val messageLabel = TextView(this)
+        messageLabel.text = LABEL_MESSAGE
+        messageLabel.textSize = 14f
+
+        messageInput = EditText(this)
+        messageInput.setHint(HINT_MESSAGE)
+
+        sendButton = Button(this)
+        sendButton.text = SEND_LABEL
+        sendButton.setOnClickListener { sendMessage() }
+
+        replyView = TextView(this)
+        replyView.text = REPLY_IDLE
+        replyView.textSize = 14f
+        replyView.setPadding(0, (12 * scale).toInt(), 0, 0)
+
         layout.addView(titleView)
         layout.addView(statusView)
         layout.addView(shellTierView)
@@ -113,6 +144,10 @@ class MainActivity : Activity() {
         layout.addView(saveButton)
         layout.addView(marketButton)
         layout.addView(approvalButton)
+        layout.addView(messageLabel)
+        layout.addView(messageInput)
+        layout.addView(sendButton)
+        layout.addView(replyView)
         setContentView(layout)
     }
 
@@ -149,6 +184,62 @@ class MainActivity : Activity() {
         statusView.text = STATUS_SAVED
     }
 
+    private fun sendMessage() {
+        val text = messageInput.text.toString().trim()
+        if (text.isEmpty()) {
+            replyView.text = REPLY_EMPTY
+            return
+        }
+        sendButton.isEnabled = false
+        replyView.text = REPLY_PENDING
+        val app = application
+        val worker = Thread {
+            val outcome: String = try {
+                val holder = (app as? HarnessApplication)?.harness
+                if (holder == null) {
+                    REPLY_NO_HARNESS
+                } else {
+                    val session = SessionKey(
+                        platform = SESSION_PLATFORM,
+                        botAccountId = SESSION_BOT_ACCOUNT_ID,
+                        chatType = ChatType.PRIVATE,
+                        chatId = SESSION_CHAT_ID,
+                    )
+                    val message = InboundMessage(
+                        session = session,
+                        messageId = UUID.randomUUID().toString(),
+                        text = text,
+                        sender = UserIdentity(
+                            userId = SESSION_USER_ID,
+                            displayName = SESSION_USER_NAME,
+                            roles = setOf(PlatformRole.OWNER),
+                            isOwner = true,
+                        ),
+                    )
+                    val request = RunRequest(session = session, input = message)
+                    val handle = holder.runtime.run(request)
+                    when (val result = runBlocking { handle.await() }) {
+                        is RunResult.Completed -> result.finalText
+                        is RunResult.Cancelled -> "${REPLY_CANCELLED}${result.reason}"
+                        is RunResult.Failed -> "${REPLY_FAILED}${describe(result.error)}"
+                        is RunResult.RequiresApproval -> "${REPLY_APPROVAL}${result.approval.prompt}"
+                    }
+                }
+            } catch (error: RuntimeException) {
+                "${REPLY_ERROR}${describe(error)}"
+            }
+            runOnUiThread {
+                replyView.text = outcome
+                sendButton.isEnabled = true
+            }
+        }
+        worker.isDaemon = true
+        worker.start()
+    }
+
+    private fun describe(error: Throwable): String =
+        error.message ?: error.javaClass.simpleName
+
     private companion object {
         const val TITLE = "BotForge Harness"
         const val START_LABEL = "启动 Harness 前台服务"
@@ -162,6 +253,22 @@ class MainActivity : Activity() {
         const val SAVE_LABEL = "保存模型设置"
         const val MARKET_LABEL = "插件市场"
         const val APPROVAL_LABEL = "审批"
+        const val LABEL_MESSAGE = "消息内容"
+        const val HINT_MESSAGE = "输入要发送给 Agent 的消息"
+        const val SEND_LABEL = "发送消息"
+        const val REPLY_IDLE = "尚未发送消息"
+        const val REPLY_EMPTY = "消息内容不能为空"
+        const val REPLY_PENDING = "正在等待 Agent 回复"
+        const val REPLY_NO_HARNESS = "Harness 尚未初始化，无法发送消息"
+        const val REPLY_CANCELLED = "运行已取消："
+        const val REPLY_FAILED = "运行失败："
+        const val REPLY_APPROVAL = "运行等待审批："
+        const val REPLY_ERROR = "发送消息失败："
+        const val SESSION_PLATFORM = "local"
+        const val SESSION_BOT_ACCOUNT_ID = "local-bot"
+        const val SESSION_CHAT_ID = "local-chat"
+        const val SESSION_USER_ID = "local-user"
+        const val SESSION_USER_NAME = "本地用户"
         const val LABEL_SHELL_TIERS = "可用 Shell 权限层级："
     }
 }
