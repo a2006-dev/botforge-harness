@@ -74,9 +74,11 @@ object HarnessRuntime {
         taskStore: TaskStore,
         runtimeProvider: () -> AgentRuntime,
         approvalTimeoutMs: Long = DefaultAgentRuntime.DEFAULT_APPROVAL_TIMEOUT_MS,
+        toolLedger: ToolExecutionLedger? = null,
     ): DefaultScheduler = DefaultScheduler(
         taskStore = taskStore,
         runtimeProvider = runtimeProvider,
         approvalTimeoutMs = approvalTimeoutMs,
+        toolLedger = toolLedger,
     )
 }

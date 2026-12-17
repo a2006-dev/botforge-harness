@@ -209,7 +209,12 @@ object HarnessAssembly {
             }
         }
 
-        val scheduler = HarnessRuntime.scheduler(config.taskStore, { runtime }, config.approvalTimeoutMs)
+        val scheduler = HarnessRuntime.scheduler(
+            taskStore = config.taskStore,
+            runtimeProvider = { runtime },
+            approvalTimeoutMs = config.approvalTimeoutMs,
+            toolLedger = config.toolLedger,
+        )
         val eventBusService = EventBusService()
         val pluginStorage = PluginStorage(config.baseDir.resolve(PLUGIN_DATA_DIR_NAME))
         val pluginServices: Map<String, Any> = mapOf(
