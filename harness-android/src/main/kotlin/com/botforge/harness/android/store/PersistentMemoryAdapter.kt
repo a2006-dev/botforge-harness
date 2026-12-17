@@ -20,6 +20,12 @@ private const val COMPACTION_SUMMARY_MESSAGE_ID: String = "compaction-summary"
 private const val SUMMARY_CHAR_LIMIT: Int = 1000
 private const val MESSAGE_SEPARATOR: String = "\n\n"
 private const val LINE_SEPARATOR: String = "\n"
+private const val MEMORY_BLOCK_KIND: String = "memory"
+private const val MEMORY_BLOCK_HEADER: String = "长期记忆："
+private const val MEMORY_LINE_PREFIX: String = "- "
+private const val MEMORY_RECORD_PREFIX: String = "用户提到："
+private const val MEMORY_RECORD_CHAR_LIMIT: Int = 200
+private const val MEMORY_READ_LIMIT: Int = 50
 
 fun renderMemoryMessageLines(message: StoredMemoryMessage): List<String> {
     val lines = ArrayList<String>()
@@ -91,6 +97,34 @@ private fun buildCompactionResult(
     )
 }
 
+private fun buildMemoryRecordText(userMessages: List<StoredMemoryMessage>): String {
+    val texts = ArrayList<String>(userMessages.size)
+    for (message in userMessages) {
+        val trimmed = message.text.trim()
+        if (trimmed.isNotEmpty()) texts.add(trimmed)
+    }
+    if (texts.isEmpty()) return ""
+    val joined = texts.joinToString("；")
+    val clipped = if (joined.length > MEMORY_RECORD_CHAR_LIMIT) {
+        joined.substring(0, MEMORY_RECORD_CHAR_LIMIT)
+    } else {
+        joined
+    }
+    return MEMORY_RECORD_PREFIX + clipped
+}
+
+private fun memoryDedupKey(session: SessionKey, text: String): String =
+    SessionKeyCodec.encode(session) + "|" + text.hashCode().toString()
+
+private fun renderMemoryBlock(memories: List<StoredMemoryRecord>): String {
+    val lines = ArrayList<String>(memories.size + 1)
+    lines.add(MEMORY_BLOCK_HEADER)
+    for (memory in memories) {
+        lines.add(MEMORY_LINE_PREFIX + memory.text)
+    }
+    return lines.joinToString(LINE_SEPARATOR)
+}
+
 class PersistentMemoryAdapter(
     private val store: MemoryMessageStore,
     private val clock: () -> Long = { System.currentTimeMillis() },
@@ -129,10 +163,13 @@ class PersistentMemoryAdapter(
 
     override suspend fun buildContext(session: SessionKey, request: ContextRequest): ContextResult {
         val messages = store.read(session)
+        val memories = store.readMemories(session, MEMORY_READ_LIMIT)
         val parts = mutableListOf<String>()
         val systemPromptIncluded = request.systemPrompt.isNotBlank()
         if (systemPromptIncluded) parts.add(request.systemPrompt)
         parts.addAll(renderMemoryMessageParts(messages))
+        val memoryBlock = if (memories.isEmpty()) null else renderMemoryBlock(memories)
+        if (memoryBlock != null) parts.add(memoryBlock)
         val renderedPrompt = parts.joinToString(MESSAGE_SEPARATOR)
         val totalTokens = estimateMemoryTokens(renderedPrompt)
         val contextUsage = if (request.modelContextWindow <= 0) {
@@ -155,6 +192,15 @@ class PersistentMemoryAdapter(
             val text = renderMemoryMessageLines(message).joinToString(LINE_SEPARATOR)
             blocks.add(ContextBlock(kind = message.role, text = text, tokens = estimateMemoryTokens(text)))
         }
+        if (memoryBlock != null) {
+            blocks.add(
+                ContextBlock(
+                    kind = MEMORY_BLOCK_KIND,
+                    text = memoryBlock,
+                    tokens = estimateMemoryTokens(memoryBlock),
+                ),
+            )
+        }
         return ContextResult(
             renderedPrompt = renderedPrompt,
             contextUsage = contextUsage,
@@ -166,6 +212,24 @@ class PersistentMemoryAdapter(
     }
 
     override suspend fun extractMemories(session: SessionKey) {
+        val outcome = runCatching {
+            val messages = store.read(session)
+            if (messages.isEmpty()) return@runCatching
+            val userMessages = messages.filter { it.role == USER_ROLE }
+            val text = buildMemoryRecordText(userMessages)
+            if (text.isEmpty()) return@runCatching
+            store.appendMemory(
+                StoredMemoryRecord(
+                    session = session,
+                    dedupKey = memoryDedupKey(session, text),
+                    text = text,
+                    createdAt = clock(),
+                ),
+            )
+        }
+        outcome.exceptionOrNull()?.let { error ->
+            if (error is CancellationException) throw error
+        }
     }
 
     override suspend fun compact(session: SessionKey): CompactionResult {

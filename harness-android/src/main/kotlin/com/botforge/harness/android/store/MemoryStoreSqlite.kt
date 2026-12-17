@@ -27,8 +27,17 @@ interface MemoryMessageStore {
     suspend fun append(message: StoredMemoryMessage)
     suspend fun read(session: SessionKey): List<StoredMemoryMessage>
     suspend fun deleteOldest(session: SessionKey, keep: Int): Int
+    suspend fun appendMemory(record: StoredMemoryRecord)
+    suspend fun readMemories(session: SessionKey, limit: Int): List<StoredMemoryRecord>
     suspend fun closeStore()
 }
+
+data class StoredMemoryRecord(
+    val session: SessionKey,
+    val dedupKey: String,
+    val text: String,
+    val createdAt: Long = 0L,
+)
 
 class MemoryStoreSqlite(
     context: Context,
@@ -37,11 +46,15 @@ class MemoryStoreSqlite(
 
     override fun onCreate(db: SQLiteDatabase) {
         createTable(db)
+        createMemoryTable(db)
     }
 
     override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
         if (oldVersion < 2) {
             db.execSQL("ALTER TABLE $TABLE_MESSAGES ADD COLUMN $COL_TOOL_CALL_JSON TEXT")
+        }
+        if (oldVersion < 3) {
+            createMemoryTable(db)
         }
     }
 
@@ -111,6 +124,38 @@ class MemoryStoreSqlite(
         Unit
     }
 
+    override suspend fun appendMemory(record: StoredMemoryRecord) = withContext(Dispatchers.IO) {
+        writableDatabase.insertWithOnConflict(
+            TABLE_RECORDS,
+            null,
+            toMemoryValues(record),
+            SQLiteDatabase.CONFLICT_IGNORE,
+        )
+        Unit
+    }
+
+    override suspend fun readMemories(session: SessionKey, limit: Int): List<StoredMemoryRecord> =
+        withContext(Dispatchers.IO) {
+            val limitCount = if (limit <= 0) 0 else limit
+            if (limitCount == 0) return@withContext emptyList<StoredMemoryRecord>()
+            readableDatabase.query(
+                TABLE_RECORDS,
+                MEMORY_COLUMNS,
+                "$COL_SESSION_KEY = ?",
+                arrayOf(SessionKeyCodec.encode(session)),
+                null,
+                null,
+                "$COL_RECORD_ID ASC",
+                limitCount.toString(),
+            ).use { cursor ->
+                val result = ArrayList<StoredMemoryRecord>(cursor.count)
+                while (cursor.moveToNext()) {
+                    result.add(readMemoryRecord(cursor))
+                }
+                result
+            }
+        }
+
     private fun createTable(db: SQLiteDatabase) {
         db.execSQL(
             """
@@ -128,6 +173,43 @@ class MemoryStoreSqlite(
         )
         db.execSQL(
             "CREATE INDEX IF NOT EXISTS idx_memory_messages_session ON $TABLE_MESSAGES ($COL_SESSION_KEY, $COL_SEQUENCE)",
+        )
+    }
+
+    private fun createMemoryTable(db: SQLiteDatabase) {
+        db.execSQL(
+            """
+            CREATE TABLE IF NOT EXISTS $TABLE_RECORDS (
+                $COL_RECORD_ID INTEGER PRIMARY KEY AUTOINCREMENT,
+                $COL_SESSION_KEY TEXT NOT NULL,
+                $COL_DEDUP_KEY TEXT NOT NULL,
+                $COL_RECORD_TEXT TEXT NOT NULL,
+                $COL_CREATED_AT INTEGER NOT NULL,
+                UNIQUE ($COL_SESSION_KEY, $COL_DEDUP_KEY)
+            )
+            """.trimIndent(),
+        )
+        db.execSQL(
+            "CREATE INDEX IF NOT EXISTS idx_memory_records_session ON $TABLE_RECORDS ($COL_SESSION_KEY, $COL_RECORD_ID)",
+        )
+    }
+
+    private fun toMemoryValues(record: StoredMemoryRecord): ContentValues = ContentValues().apply {
+        put(COL_SESSION_KEY, SessionKeyCodec.encode(record.session))
+        put(COL_DEDUP_KEY, record.dedupKey)
+        put(COL_RECORD_TEXT, record.text)
+        put(COL_CREATED_AT, record.createdAt)
+    }
+
+    private fun readMemoryRecord(cursor: Cursor): StoredMemoryRecord {
+        val rawSession = cursor.getString(cursor.getColumnIndexOrThrow(COL_SESSION_KEY))
+        val session = SessionKeyCodec.decode(rawSession)
+            ?: throw IllegalStateException("malformed session_key: $rawSession")
+        return StoredMemoryRecord(
+            session = session,
+            dedupKey = cursor.getString(cursor.getColumnIndexOrThrow(COL_DEDUP_KEY)),
+            text = cursor.getString(cursor.getColumnIndexOrThrow(COL_RECORD_TEXT)),
+            createdAt = cursor.getLong(cursor.getColumnIndexOrThrow(COL_CREATED_AT)),
         )
     }
 
@@ -167,14 +249,18 @@ class MemoryStoreSqlite(
 
     companion object {
         const val DATABASE_NAME = "harness-memory.db"
-        const val SCHEMA_VERSION = 2
+        const val SCHEMA_VERSION = 3
 
         const val TABLE_MESSAGES = "memory_messages"
+        const val TABLE_RECORDS = "memory_records"
         const val COL_SEQUENCE = "sequence"
+        const val COL_RECORD_ID = "id"
         const val COL_SESSION_KEY = "session_key"
         const val COL_MESSAGE_ID = "message_id"
         const val COL_ROLE = "role"
         const val COL_TEXT = "message_text"
+        const val COL_DEDUP_KEY = "dedup_key"
+        const val COL_RECORD_TEXT = "record_text"
         const val COL_TOOL_CALL_ID = "tool_call_id"
         const val COL_TOOL_CALL_JSON = "tool_call_json"
         const val COL_CREATED_AT = "created_at"
@@ -192,6 +278,14 @@ class MemoryStoreSqlite(
             COL_TEXT,
             COL_TOOL_CALL_ID,
             COL_TOOL_CALL_JSON,
+            COL_CREATED_AT,
+        )
+
+        private val MEMORY_COLUMNS = arrayOf(
+            COL_RECORD_ID,
+            COL_SESSION_KEY,
+            COL_DEDUP_KEY,
+            COL_RECORD_TEXT,
             COL_CREATED_AT,
         )
     }
