@@ -166,8 +166,8 @@ class PluginRuntimeTest {
         bus.subscribe { event -> second.add(event) }
         val event = AgentEvent.MessageProduced("run-1", "hi")
         bus.emit(event)
-        assertEquals(listOf(event), first)
-        assertEquals(listOf(event), second)
+        assertEquals(listOf<AgentEvent>(event), first)
+        assertEquals(listOf<AgentEvent>(event), second)
         assertEquals(3, bus.subscriberCount())
     }
 }

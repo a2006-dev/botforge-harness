@@ -6,12 +6,14 @@ import android.view.Gravity
 import android.widget.Button
 import android.widget.EditText
 import android.widget.LinearLayout
+import android.widget.ScrollView
 import android.widget.TextView
 import com.botforge.harness.plugins.market.MarketEntry
 import com.botforge.harness.plugins.market.MarketIndexClient
 import com.botforge.harness.plugins.market.MarketInstallResult
 import com.botforge.harness.plugins.market.MarketService
 import com.botforge.harness.plugins.market.PluginInstaller
+import kotlinx.coroutines.runBlocking
 
 class PluginMarketActivity : Activity() {
 
@@ -19,9 +21,11 @@ class PluginMarketActivity : Activity() {
 
     private lateinit var marketUrlInput: EditText
 
+    private lateinit var entriesContainer: LinearLayout
+
     private lateinit var settings: HarnessSettings
 
-    private var entries: List<MarketEntry> = emptyList()
+    private val entryResults = LinkedHashMap<String, TextView>()
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -52,16 +56,21 @@ class PluginMarketActivity : Activity() {
         refreshButton.text = REFRESH_LABEL
         refreshButton.setOnClickListener { refreshMarket() }
 
-        val installButton = Button(this)
-        installButton.text = INSTALL_LABEL
-        installButton.setOnClickListener { installFirst() }
+        entriesContainer = LinearLayout(this)
+        entriesContainer.orientation = LinearLayout.VERTICAL
+
+        val entriesScroller = ScrollView(this)
+        entriesScroller.addView(entriesContainer)
 
         layout.addView(titleView)
         layout.addView(statusView)
         layout.addView(urlLabel)
         layout.addView(marketUrlInput)
         layout.addView(refreshButton)
-        layout.addView(installButton)
+        layout.addView(
+            entriesScroller,
+            LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f),
+        )
         setContentView(layout)
     }
 
@@ -79,48 +88,96 @@ class PluginMarketActivity : Activity() {
                 val installer = PluginInstaller(pluginsRoot)
                 val service = MarketService(url, MarketIndexClient(MarketIndexClient.defaultFetcher()), installer)
                 val fetched = service.refresh()
-                entries = fetched
-                val summary = if (fetched.isEmpty()) {
-                    STATUS_EMPTY_INDEX
-                } else {
-                    fetched.joinToString(separator = "\n") { entry ->
-                        "${entry.id}  ${entry.name}  ${entry.version}"
+                runOnUiThread {
+                    renderEntries(fetched)
+                    statusView.text = if (fetched.isEmpty()) {
+                        STATUS_EMPTY_INDEX
+                    } else {
+                        "$STATUS_REFRESHED: ${fetched.size}"
                     }
                 }
-                runOnUiThread { statusView.text = summary }
             } catch (error: Exception) {
-                val message = error.message ?: error.javaClass.simpleName
-                runOnUiThread { statusView.text = "刷新失败：$message" }
+                val message = describe(error)
+                runOnUiThread { statusView.text = "$STATUS_REFRESH_FAILED: $message" }
             }
         }.start()
     }
 
-    private fun installFirst() {
-        val entry = entries.firstOrNull()
-        if (entry == null) {
-            statusView.text = STATUS_NEED_REFRESH
-            return
+    private fun renderEntries(fetched: List<MarketEntry>) {
+        entryResults.clear()
+        entriesContainer.removeAllViews()
+        val scale = resources.displayMetrics.density
+        fetched.forEach { entry ->
+            val row = LinearLayout(this)
+            row.orientation = LinearLayout.VERTICAL
+            row.setPadding(0, (8 * scale).toInt(), 0, (8 * scale).toInt())
+
+            val labelView = TextView(this)
+            labelView.text = entryLabel(entry)
+            labelView.textSize = 14f
+
+            val installButton = Button(this)
+            installButton.text = INSTALL_LABEL
+            installButton.setOnClickListener { installEntry(entry) }
+
+            val resultView = TextView(this)
+            resultView.text = STATUS_ENTRY_IDLE
+            resultView.textSize = 12f
+
+            entryResults[entry.id] = resultView
+            row.addView(labelView)
+            row.addView(installButton)
+            row.addView(resultView)
+            entriesContainer.addView(row)
         }
+    }
+
+    private fun installEntry(entry: MarketEntry) {
         statusView.text = STATUS_INSTALLING
+        setEntryResult(entry.id, STATUS_INSTALLING)
         val pluginsRoot = pluginsRoot()
         Thread {
-            try {
-                val installer = PluginInstaller(pluginsRoot)
-                val message = when (val result = installer.install(entry)) {
-                    is MarketInstallResult.Installed ->
-                        "已安装：${result.id}  ${result.version}  ${result.path}"
-                    is MarketInstallResult.Failed ->
-                        "安装失败：${result.id}  ${result.reason}"
-                    is MarketInstallResult.Rejected ->
-                        "安装被拒绝：${result.id}  ${result.reason}"
+            val text = try {
+                when (val result = PluginInstaller(pluginsRoot).install(entry)) {
+                    is MarketInstallResult.Installed -> {
+                        val activation = activateInstalledPlugin()
+                        "$RESULT_INSTALLED: ${result.id}  ${result.version}  ${result.path}\n$activation"
+                    }
+                    is MarketInstallResult.Failed -> "$RESULT_INSTALL_FAILED: ${result.id}  ${result.reason}"
+                    is MarketInstallResult.Rejected -> "$RESULT_REJECTED: ${result.id}  ${result.reason}"
                 }
-                runOnUiThread { statusView.text = message }
             } catch (error: Exception) {
-                val message = error.message ?: error.javaClass.simpleName
-                runOnUiThread { statusView.text = "安装异常：$message" }
+                "$STATUS_INSTALL_FAILED: ${describe(error)}"
+            }
+            runOnUiThread {
+                setEntryResult(entry.id, text)
+                statusView.text = text
             }
         }.start()
     }
+
+    private fun activateInstalledPlugin(): String = try {
+        val host = application as? HarnessApplication
+        val manager = host?.let { it.harness.assembled.pluginManager }
+        if (manager == null) {
+            RESULT_NO_PLUGIN_MANAGER
+        } else {
+            runBlocking { manager.loadAll() }
+            RESULT_PLUGIN_LOADED
+        }
+    } catch (error: Exception) {
+        "$RESULT_PLUGIN_LOAD_FAILED: ${describe(error)}"
+    }
+
+    private fun setEntryResult(entryId: String, text: String) {
+        entryResults[entryId]?.text = text
+    }
+
+    private fun entryLabel(entry: MarketEntry): String =
+        "${entry.id}  ${entry.name}  ${entry.version}"
+
+    private fun describe(error: Throwable): String =
+        error.message ?: error.javaClass.simpleName
 
     private fun pluginsRoot() = applicationContext.filesDir.toPath().resolve(PLUGINS_DIR_NAME)
 
@@ -131,8 +188,17 @@ class PluginMarketActivity : Activity() {
         const val STATUS_EMPTY_URL = "请填写市场索引地址"
         const val STATUS_REFRESHING = "正在刷新市场索引"
         const val STATUS_EMPTY_INDEX = "市场索引为空"
-        const val STATUS_NEED_REFRESH = "请先刷新"
+        const val STATUS_REFRESHED = "市场索引已刷新，条目数"
+        const val STATUS_REFRESH_FAILED = "刷新失败"
         const val STATUS_INSTALLING = "正在安装"
+        const val STATUS_ENTRY_IDLE = "尚未安装"
+        const val STATUS_INSTALL_FAILED = "安装异常"
+        const val RESULT_INSTALLED = "已安装"
+        const val RESULT_INSTALL_FAILED = "安装失败"
+        const val RESULT_REJECTED = "安装被拒绝"
+        const val RESULT_PLUGIN_LOADED = "插件已加载"
+        const val RESULT_PLUGIN_LOAD_FAILED = "插件加载失败"
+        const val RESULT_NO_PLUGIN_MANAGER = "未启用插件管理器，插件未加载"
         const val LABEL_MARKET_URL = "市场索引地址"
         const val REFRESH_LABEL = "刷新"
         const val INSTALL_LABEL = "安装"
