@@ -47,11 +47,14 @@ import com.botforge.harness.tools.shell.ShellExecutors
 import com.botforge.harness.tools.shell.ShellGateway
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import java.nio.file.Path
+import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.atomic.AtomicBoolean
 
 data class HarnessConfig(
     val baseDir: Path,
@@ -92,7 +95,10 @@ class AssembledHarness(
     val shellGateway: ShellGateway,
     private val memoryAdapter: MemoryAdapter,
     private val scope: CoroutineScope,
+    private val forwarderJobs: MutableList<Job>,
 ) {
+
+    private val closed = AtomicBoolean(false)
 
     suspend fun connectMcp(config: McpServerConfig): List<String> {
         val manager = requireNotNull(mcpManager) { "MCP manager is not available" }
@@ -109,6 +115,9 @@ class AssembledHarness(
     }
 
     fun close() {
+        if (!closed.compareAndSet(false, true)) return
+        forwarderJobs.forEach { job -> runCatching { job.cancel() } }
+        forwarderJobs.clear()
         runCatching { runBlocking { closeSuspend() } }
         runCatching { scope.cancel() }
     }
@@ -156,8 +165,14 @@ object HarnessAssembly {
         val sessionQueue = DefaultSessionQueue()
         val sessionManager = DefaultSessionManager()
         var pluginManagerRef: DefaultPluginManager? = null
+        val forwarderJobs = CopyOnWriteArrayList<Job>()
         val eventSink = AgentEventSink { _, events ->
-            pluginManagerRef?.attachEventForwarder(events, scope)
+            val manager = pluginManagerRef
+            if (manager != null) {
+                val job = manager.attachEventForwarder(events, scope)
+                forwarderJobs.add(job)
+                job.invokeOnCompletion { forwarderJobs.remove(job) }
+            }
         }
 
         val createRuntime: () -> DefaultAgentRuntime = {
@@ -257,6 +272,7 @@ object HarnessAssembly {
             shellGateway = shellGateway,
             memoryAdapter = memoryAdapter,
             scope = scope,
+            forwarderJobs = forwarderJobs,
         )
 
         pluginManager?.let { plugins ->

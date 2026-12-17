@@ -3,9 +3,34 @@ package com.botforge.harness.android.store
 import com.botforge.harness.core.CompactionResult
 import com.botforge.harness.core.ContextRequest
 import com.botforge.harness.core.ContextResult
+import com.botforge.harness.core.HarnessJson
 import com.botforge.harness.core.MemoryAdapter
 import com.botforge.harness.core.SessionKey
 import com.botforge.harness.core.ToolCall
+
+private const val USER_ROLE: String = "user"
+private const val ASSISTANT_ROLE: String = "assistant"
+private const val TOOL_ROLE: String = "tool"
+
+fun renderMemoryMessageLines(message: StoredMemoryMessage): List<String> {
+    val lines = ArrayList<String>()
+    when (message.role) {
+        USER_ROLE -> lines.add("user: ${message.text}")
+        ASSISTANT_ROLE -> {
+            lines.add("assistant: ${message.text}")
+            for (call in message.toolCalls) {
+                val arguments = HarnessJson.encode(call.arguments)
+                lines.add("assistant_tool_call: ${call.callId} ${call.name} $arguments")
+            }
+        }
+        TOOL_ROLE -> {
+            val callId = message.toolCallId ?: message.messageId
+            lines.add("tool_result: $callId ${message.text}")
+        }
+        else -> lines.add("${message.role}: ${message.text}")
+    }
+    return lines
+}
 
 class PersistentMemoryAdapter(
     private val store: MemoryMessageStore,
@@ -47,7 +72,7 @@ class PersistentMemoryAdapter(
         val parts = mutableListOf<String>()
         if (request.systemPrompt.isNotBlank()) parts.add(request.systemPrompt)
         for (message in store.read(session)) {
-            parts.add(renderLine(message))
+            parts.add(renderMemoryMessageLines(message).joinToString("\n"))
         }
         return ContextResult(renderedPrompt = parts.joinToString("\n\n"), contextUsage = 0.0)
     }
@@ -60,18 +85,5 @@ class PersistentMemoryAdapter(
 
     override suspend fun close() {
         store.closeStore()
-    }
-
-    private fun renderLine(message: StoredMemoryMessage): String {
-        val line = "${message.role}: ${message.text}"
-        if (message.toolCalls.isEmpty()) return line
-        val rendered = message.toolCalls.joinToString(", ") { "${it.callId}:${it.name}" }
-        return "$line [tool_calls: $rendered]"
-    }
-
-    private companion object {
-        const val USER_ROLE: String = "user"
-        const val ASSISTANT_ROLE: String = "assistant"
-        const val TOOL_ROLE: String = "tool"
     }
 }
