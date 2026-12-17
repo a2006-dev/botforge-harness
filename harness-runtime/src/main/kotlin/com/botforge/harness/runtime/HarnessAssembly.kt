@@ -75,6 +75,8 @@ data class HarnessConfig(
     val shellExecutorFactory: ShellExecutorFactory? = null,
     val approvalStore: ApprovalStore? = null,
     val toolLedger: ToolExecutionLedger? = null,
+    val memoryAdapter: MemoryAdapter? = null,
+    val modelTimeoutMs: Long = DefaultAgentRuntime.DEFAULT_MODEL_TIMEOUT_MS,
 )
 
 class AssembledHarness(
@@ -178,6 +180,7 @@ object HarnessAssembly {
                 scope = scope,
                 eventSink = eventSink,
                 toolLedger = config.toolLedger,
+                modelTimeoutMs = config.modelTimeoutMs,
             )
         }
 

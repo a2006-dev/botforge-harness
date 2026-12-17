@@ -98,6 +98,7 @@ class DefaultAgentRuntime(
     private val attachmentStore: AttachmentStore? = null,
     private val eventSink: AgentEventSink? = null,
     private val toolLedger: ToolExecutionLedger? = null,
+    private val modelTimeoutMs: Long = DEFAULT_MODEL_TIMEOUT_MS,
 ) : AgentRuntime {
 
     private val runs = ConcurrentHashMap<String, RunState>()
@@ -246,27 +247,23 @@ class DefaultAgentRuntime(
             }
             val textBuffer = StringBuilder()
             val toolCalls = mutableListOf<ToolCall>()
-            modelGateway.complete(
-                ModelRequest(
-                    modelId = modelId,
-                    messages = messages,
-                    tools = tools,
-                    temperature = temperature,
-                    maxOutputTokens = maxOutputTokens,
-                    stream = true,
-                )
-            ).collect { event ->
-                when (event) {
-                    is ModelStreamEvent.TextDelta -> {
-                        textBuffer.append(event.text)
-                        events.emit(AgentEvent.ModelDelta(runId, event.text))
-                    }
-                    is ModelStreamEvent.ToolCallComplete -> toolCalls.add(event.call)
-                    is ModelStreamEvent.Usage ->
-                        tokenMeter.recordUsage(runId, Usage(event.inputTokens, event.outputTokens))
-                    is ModelStreamEvent.ToolCallDelta -> Unit
-                    ModelStreamEvent.Done -> Unit
-                }
+            val modelRequest = ModelRequest(
+                modelId = modelId,
+                messages = messages,
+                tools = tools,
+                temperature = temperature,
+                maxOutputTokens = maxOutputTokens,
+                stream = true,
+            )
+            val streamFailed = try {
+                collectModelStream(modelRequest, events, runId, textBuffer, toolCalls)
+                false
+            } catch (timeout: TimeoutCancellationException) {
+                currentCoroutineContext().ensureActive()
+                true
+            }
+            if (streamFailed) {
+                return RunResult.Failed(IllegalStateException(MODEL_TIMEOUT_REASON))
             }
             val text = textBuffer.toString()
             if (text.isBlank() && toolCalls.isEmpty()) {
@@ -345,6 +342,31 @@ class DefaultAgentRuntime(
             lastText + MAX_TURNS_TRUNCATION_NOTICE,
             tokenMeasurement = lastMeasurement ?: tokenMeter.snapshot(runId),
         )
+    }
+
+    private suspend fun collectModelStream(
+        request: ModelRequest,
+        events: MutableSharedFlow<AgentEvent>,
+        runId: String,
+        textBuffer: StringBuilder,
+        toolCalls: MutableList<ToolCall>,
+    ) {
+        val budget = modelTimeoutMs.takeIf { it > 0 } ?: DEFAULT_MODEL_TIMEOUT_MS
+        withTimeout(budget) {
+            modelGateway.complete(request).collect { event ->
+                when (event) {
+                    is ModelStreamEvent.TextDelta -> {
+                        textBuffer.append(event.text)
+                        events.emit(AgentEvent.ModelDelta(runId, event.text))
+                    }
+                    is ModelStreamEvent.ToolCallComplete -> toolCalls.add(event.call)
+                    is ModelStreamEvent.Usage ->
+                        tokenMeter.recordUsage(runId, Usage(event.inputTokens, event.outputTokens))
+                    is ModelStreamEvent.ToolCallDelta -> Unit
+                    ModelStreamEvent.Done -> Unit
+                }
+            }
+        }
     }
 
     private suspend fun runTool(
@@ -565,6 +587,8 @@ class DefaultAgentRuntime(
         const val DEFAULT_MAX_TURNS: Int = 32
         const val DEFAULT_TOOL_TIMEOUT_MS: Long = 30_000
         const val DEFAULT_APPROVAL_TIMEOUT_MS: Long = 60_000
+        const val DEFAULT_MODEL_TIMEOUT_MS: Long = 120_000
+        const val MODEL_TIMEOUT_REASON: String = "模型请求超时"
         const val EVENT_BUFFER_CAPACITY: Int = 64
         const val CANCELLED_REASON: String = "run cancelled"
         const val MAX_CORRECTION_LIMIT: Int = 2

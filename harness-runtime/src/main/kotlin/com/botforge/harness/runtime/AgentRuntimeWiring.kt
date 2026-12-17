@@ -66,6 +66,7 @@ object HarnessRuntime {
         taskStore = taskStore,
         eventSink = eventSink,
         toolLedger = toolLedger,
+        modelTimeoutMs = modelTimeoutMs,
     )
 
     fun scheduler(
