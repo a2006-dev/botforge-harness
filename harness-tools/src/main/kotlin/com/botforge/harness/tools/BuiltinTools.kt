@@ -10,6 +10,10 @@ object BuiltinTools {
 
     fun readFile(baseDir: String): ReadFileTool = ReadFileTool(File(baseDir))
 
+    fun writeFile(baseDir: File): WriteFileTool = WriteFileTool(baseDir)
+
+    fun http(): HttpTool = HttpTool()
+
     fun subagent(manager: SubagentManager, delivery: SubagentDelivery? = null): SubagentTool =
         SubagentTool(manager, delivery)
 
@@ -20,6 +24,10 @@ object BuiltinTools {
     fun registry(registry: ToolRegistry, baseDir: File): ToolRegistry {
         val tool = readFile(baseDir)
         registry.register(tool.spec, tool)
+        val writer = writeFile(baseDir)
+        registry.register(writer.spec, writer)
+        val httpTool = http()
+        registry.register(httpTool.spec, httpTool)
         return registry
     }
 
