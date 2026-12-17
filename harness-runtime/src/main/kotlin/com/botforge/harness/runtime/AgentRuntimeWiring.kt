@@ -42,6 +42,7 @@ object HarnessRuntime {
         scope: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.IO),
         eventSink: AgentEventSink? = null,
         toolLedger: ToolExecutionLedger? = null,
+        modelTimeoutMs: Long = DefaultAgentRuntime.DEFAULT_MODEL_TIMEOUT_MS,
     ): DefaultAgentRuntime = DefaultAgentRuntime(
         modelGateway = modelGateway,
         toolRegistry = toolRegistry,
