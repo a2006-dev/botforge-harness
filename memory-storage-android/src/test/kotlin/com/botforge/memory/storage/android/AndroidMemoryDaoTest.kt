@@ -310,7 +310,7 @@ class AndroidMemoryDaoTest {
         try {
             raw.execSQL(
                 "INSERT INTO memories(memory_id, scope, scope_id, session_id, category, title, content, importance, confidence, source_type, source_message_ids, status, version, created_at, updated_at, dedup_key) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
-                arrayOf("d3", "SESSION", s.stableId(), s.stableId(), "FACT", "城市", "上海", 0.8, 0.9, "EXPLICIT_USER", "[]", "ACTIVE", 1, 3L, 3L, inserted.dedupKey),
+                arrayOf<Any?>("d3", "SESSION", s.stableId(), s.stableId(), "FACT", "城市", "上海", 0.8, 0.9, "EXPLICIT_USER", "[]", "ACTIVE", 1, 3L, 3L, inserted.dedupKey),
             )
         } catch (_: Exception) {
             rejected = true
@@ -327,7 +327,7 @@ class AndroidMemoryDaoTest {
         legacy.execSQL("CREATE TABLE sessions (session_id TEXT PRIMARY KEY, platform TEXT NOT NULL, bot_account_id TEXT NOT NULL, chat_type TEXT NOT NULL, chat_id TEXT NOT NULL, created_at INTEGER NOT NULL, last_active_at INTEGER NOT NULL, extraction_watermark INTEGER NOT NULL DEFAULT 0)")
         legacy.execSQL("CREATE TABLE memories (memory_id TEXT PRIMARY KEY, scope TEXT NOT NULL, scope_id TEXT NOT NULL, session_id TEXT NOT NULL, category TEXT NOT NULL, title TEXT NOT NULL, content TEXT NOT NULL, importance REAL NOT NULL, confidence REAL NOT NULL, source_type TEXT NOT NULL, source_message_ids TEXT NOT NULL, status TEXT NOT NULL, version INTEGER NOT NULL, supersedes_id TEXT, conflict_group TEXT, created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL, dedup_key TEXT NOT NULL DEFAULT '')")
         val sessionId = session("duplegacy").stableId()
-        legacy.execSQL("INSERT INTO sessions VALUES (?,?,?,?,?,?,?,0)", arrayOf(sessionId, "qq", "bot1", "PRIVATE", "duplegacy", 1L, 1L))
+        legacy.execSQL("INSERT INTO sessions VALUES (?,?,?,?,?,?,?,0)", arrayOf<Any?>(sessionId, "qq", "bot1", "PRIVATE", "duplegacy", 1L, 1L))
         legacy.execSQL("INSERT INTO memories VALUES ('a1','SESSION',?,?,'FACT','城市','上海',0.8,0.9,'EXPLICIT_USER','[]','ACTIVE',1,NULL,NULL,1,10,'')", arrayOf(sessionId, sessionId))
         legacy.execSQL("INSERT INTO memories VALUES ('a2','SESSION',?,?,'FACT','城市','上海',0.8,0.9,'EXPLICIT_USER','[]','ACTIVE',1,NULL,NULL,2,20,'')", arrayOf(sessionId, sessionId))
         legacy.execSQL("INSERT INTO memories VALUES ('a3','SESSION',?,?,'FACT','城市','北京',0.8,0.9,'EXPLICIT_USER','[]','ACTIVE',1,NULL,NULL,3,30,'')", arrayOf(sessionId, sessionId))
