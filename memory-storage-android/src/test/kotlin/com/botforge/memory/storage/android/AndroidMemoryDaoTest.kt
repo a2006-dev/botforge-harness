@@ -239,7 +239,7 @@ class AndroidMemoryDaoTest {
         legacy.execSQL("CREATE TABLE sessions (session_id TEXT PRIMARY KEY, platform TEXT NOT NULL, bot_account_id TEXT NOT NULL, chat_type TEXT NOT NULL, chat_id TEXT NOT NULL, created_at INTEGER NOT NULL, last_active_at INTEGER NOT NULL)")
         legacy.execSQL("CREATE TABLE memories (memory_id TEXT PRIMARY KEY, scope TEXT NOT NULL, scope_id TEXT NOT NULL, session_id TEXT NOT NULL, category TEXT NOT NULL, title TEXT NOT NULL, content TEXT NOT NULL, importance REAL NOT NULL, confidence REAL NOT NULL, source_type TEXT NOT NULL, source_message_ids TEXT NOT NULL, status TEXT NOT NULL, version INTEGER NOT NULL, supersedes_id TEXT, conflict_group TEXT, created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL)")
         val sessionId = session("legacy").stableId()
-        legacy.execSQL("INSERT INTO sessions VALUES (?,?,?,?,?,?,?)", arrayOf(sessionId, "qq", "bot1", "PRIVATE", "legacy", 1L, 1L))
+        legacy.execSQL("INSERT INTO sessions VALUES (?,?,?,?,?,?,?)", arrayOf<Any?>(sessionId, "qq", "bot1", "PRIVATE", "legacy", 1L, 1L))
         legacy.execSQL("INSERT INTO memories VALUES ('old1','SESSION',?,?,'FACT','城市','北京',0.8,0.9,'EXPLICIT_USER','[\"m1\"]','ACTIVE',1,NULL,NULL,1,1)", arrayOf(sessionId, sessionId))
         legacy.version = 1
         legacy.close()
