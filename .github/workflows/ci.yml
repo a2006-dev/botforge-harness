@@ -23,31 +23,52 @@ jobs:
           gradle build --no-daemon --stacktrace --console=plain > /tmp/build.log 2>&1
           code=$?
           python3 - <<'PY'
+          import glob, json, re
           text = open('/tmp/build.log', errors='replace').read()
-          lines = [l.rstrip() for l in text.splitlines() if l.strip()]
+          lines = [l.rstrip() for l in text.splitlines()]
           picked = []
-          seen = set()
-          def add(i):
-              if 0 <= i < len(lines) and i not in seen:
-                  seen.add(i)
-                  picked.append(lines[i])
           for i, l in enumerate(lines):
               if l.startswith('e: '):
-                  add(i)
-          keys = (' FAILED', 'AssertionError', 'expected:', 'tests completed', 'Could not ', 'What went wrong', 'Lint', 'lint', 'Error:', 'error:', 'FAILURE:')
-          hits = [i for i, l in enumerate(lines) if any(k in l for k in keys)]
-          for i in hits[:40]:
-              for j in range(i, i + 12):
-                  add(j)
-          if not picked:
-              for l in [l for l in lines if l.startswith('w: ')][:20]:
                   picked.append(l)
+          for i, l in enumerate(lines):
+              if ' FAILED' in l and not l.startswith('> Task'):
+                  picked.append(l)
+          for i, l in enumerate(lines):
+              if l.startswith('* What went wrong'):
+                  picked.extend(lines[i:i + 25])
+                  break
+          for i, l in enumerate(lines):
+              if re.search(r'^\d+ tests completed|tests? failed', l):
+                  picked.append(l)
+          for i, l in enumerate(lines):
+              if ' FAILED' in l:
+                  picked.extend(lines[i:i + 15])
+          for path in sorted(glob.glob('**/build/reports/lint-results*.sarif', recursive=True)):
+              try:
+                  data = json.load(open(path))
+                  for run in data.get('runs', []):
+                      for res in run.get('results', []):
+                          loc = res.get('locations') or []
+                          where = ''
+                          if loc:
+                              pl = loc[0].get('physicalLocation', {})
+                              where = '%s:%s' % (pl.get('artifactLocation', {}).get('uri', ''), pl.get('region', {}).get('startLine', ''))
+                          picked.append('LINT %s %s %s %s' % (path, res.get('level'), res.get('ruleId'), where))
+                          picked.append('  ' + (res.get('message', {}).get('text', '') or '')[:600])
+              except Exception as exc:
+                  picked.append('lint parse error %s %s' % (path, exc))
           if not picked:
-              picked = lines[-60:]
+              picked = [l for l in lines if l.startswith('w: ')][:20] or lines[-60:]
+          out = []
+          seen = set()
+          for l in picked:
+              if l not in seen:
+                  seen.add(l)
+                  out.append(l)
           chunks = []
           cur = []
           size = 0
-          for l in picked:
+          for l in out:
               cur.append(l)
               size += len(l) + 1
               if size > 1400:
@@ -61,9 +82,3 @@ jobs:
               print('::error::' + msg)
           PY
           exit $code
-      - name: Upload build log
-        if: always()
-        uses: actions/upload-artifact@v4
-        with:
-          name: build-log
-          path: /tmp/build.log
