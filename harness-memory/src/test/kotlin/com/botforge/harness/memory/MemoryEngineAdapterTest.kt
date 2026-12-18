@@ -83,6 +83,7 @@ class MemoryEngineAdapterTest {
                 renderedPrompt = "prompt",
                 contextUsage = 0.25,
                 compactionTriggered = true,
+                compactionApplied = true,
                 blocks = listOf(MemoryContextBlock("recent", "body", 12)),
                 status = MemoryContextStatus.BUDGET_INSUFFICIENT,
                 inputTokens = 34,
@@ -94,6 +95,7 @@ class MemoryEngineAdapterTest {
         assertEquals("prompt", result.renderedPrompt)
         assertEquals(0.25, result.contextUsage, 0.0)
         assertTrue(result.compactionTriggered)
+        assertTrue(result.compactionApplied)
         assertEquals(listOf("recent"), result.blocks.map { it.kind })
         assertEquals(listOf("body"), result.blocks.map { it.text })
         assertEquals(listOf(12), result.blocks.map { it.tokens })

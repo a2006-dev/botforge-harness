@@ -41,7 +41,7 @@
 
 ## 阶段 3：记忆接入
 
-- `harness-memory` 引入 `memory-core` + `memory-storage-android`。
+- `harness-memory-engine` 引入 `memory-core` + `memory-storage-android`（`harness-memory` 只保留 `MemoryAdapter` 契约与 `MemoryEngineAdapter`）。
 - 实现 `ModelInvoker`（用便宜模型）。
 - `MemoryAdapter` 包装 `MemoryEngine`。
 - `ContextManager` 调 `buildContext` 作为模型输入。

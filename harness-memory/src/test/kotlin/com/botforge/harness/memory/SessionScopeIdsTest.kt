@@ -47,4 +47,12 @@ class SessionScopeIdsTest {
         assertNull(SessionScopeIds.parse("qq||GROUP|chat-42"))
         assertNull(SessionScopeIds.parse("qq|bot-1|GROUP|"))
     }
+
+    @Test
+    fun escapeRoundTripsPercentAndPipe() {
+        val tricky = SessionKey("qq", "bot|1", ChatType.GROUP, "chat|42%7C%25")
+        val encoded = SessionScopeIds.of(tricky)
+        assertEquals("qq|bot%7C1|GROUP|chat%7C42%257C%2525", encoded)
+        assertEquals(tricky, SessionScopeIds.parse(encoded))
+    }
 }

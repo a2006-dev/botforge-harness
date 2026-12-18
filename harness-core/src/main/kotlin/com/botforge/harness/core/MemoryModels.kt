@@ -12,6 +12,7 @@ data class ContextResult(
     val renderedPrompt: String,
     val contextUsage: Double,
     val compactionTriggered: Boolean = false,
+    val compactionApplied: Boolean = false,
     val blocks: List<ContextBlock> = emptyList(),
     val status: ContextStatus = ContextStatus.OK,
     val inputTokens: Int = 0,
@@ -26,6 +27,8 @@ data class ContextRequest(
     val compactThreshold: Double = 0.60,
     val targetUsageAfterCompact: Double = 0.38,
     val keepRecentMessages: Int = 8,
+    val currentUserMessageId: String? = null,
+    val excludeMessageIds: Set<String> = emptySet(),
 )
 
 data class CompactionResult(

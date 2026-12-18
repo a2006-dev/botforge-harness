@@ -104,7 +104,7 @@ val ctx = engine.buildContext(
 
 ## 落地方式
 
-- `memory-core` 与 `memory-storage-android` 的源码原样复制到本仓库（`:memory-core`、`:memory-storage-android`），不改引擎代码。
+- `memory-core` 与 `memory-storage-android` 两个模块来自 BotForge-MemoryEngine v0.2.4（本仓库对应 `:memory-core`、`:memory-storage-android`）；其中 `AndroidMemoryDao.kt` 与上游仅在 5 处不同：列索引读取改用 `getColumnIndexOrThrow`，并包在「列缺失时返回 null」的辅助函数里（为通过 Android lint 所需），其余与上游一致。
 - `:harness-memory-engine` 提供桥接：`MemoryEnginePortBridge` 实现 `MemoryEnginePort` 并转发给 `com.botforge.memory.MemoryEngine`；`GatewayModelInvoker` 实现 `ModelInvoker` 并转发给 harness 的 `ModelGateway`；`MemoryEngineFactory.createPort` 负责组装。
 - `app` 的 `HarnessHolder` 用 `AndroidMemoryDao(context, "memengine.db")` + `MemoryEngineFactory.createPort(...)` + `MemoryEngineAdapter` 作为生产记忆链路。
 
@@ -122,7 +122,7 @@ interface MemoryAdapter {
 }
 ```
 
-实现：直接调 `MemoryEngine` 的方法。`MemoryAdapter` 是唯一 import `com.botforge.memory.*` 的地方。
+实现：`harness-memory` 的 `MemoryEngineAdapter` 把 `MemoryAdapter` 调用翻译成 `MemoryEnginePort`；真正 import `com.botforge.memory.*` 的只有 `:harness-memory-engine` 的桥接（`MemoryEnginePortBridge`、`GatewayModelInvoker`、`MemoryEngineFactory`）以及 `:memory-storage-android`。
 
 ## 上下文组装流程（一次）
 
@@ -141,6 +141,15 @@ AgentRuntime.run
        └─ 返回 renderedPrompt 给 ModelGateway
 ```
 
+## 运行时行为
+
+- **压缩只有一个所有者**：引擎在 `buildContext` 内自行压缩并通过 `compactionApplied` 上报，`DefaultContextManager` 不再因 `compactionTriggered` 二次调用 `MemoryAdapter.compact()`；`rebuildSystemPrompt`/`remeasureTokens` 以 `compactionApplied` 为准。
+- **当前用户消息去重**：`ContextRequest` 新增可选字段 `currentUserMessageId` 与 `excludeMessageIds`，桥接透传给引擎，不再依赖引擎按文本比对去重；`AgentRuntime` 在附件消息与空回复纠错后都会更新当前用户消息 ID 与文本。
+- **离线兜底**：离线（未配置模型提供方，`gateway == null`）时引擎没有摘要器不压缩；当引擎返回 `BUDGET_INSUFFICIENT` 时桥接做本地截断兜底——只保留最近 `keepRecentMessages` 条消息，在上下文里标注 `[历史已截断，仅保留最近消息]`，状态为 `TRIMMED`，不拒跑；在线时行为不变。
+- **模型调用**：`GatewayModelInvoker` 发往网关的 `modelId` 一律用配置的模型 ID（引擎内部角色名如 `conflict-resolver` 只用于区分提示词），并固定 `maxOutputTokens = 1024`；模型调用失败会计数（`failureCount`），经 `MemoryEnginePortBridge.modelFailureCount` 可观察。
+- **懒加载与共用网关**：`AndroidMemoryDao` 改为懒加载，不再在 `Application.onCreate` 里同步开库建表；运行时与记忆引擎共用同一个 `DefaultModelGateway` 实例。
+- **消息组装**：`AgentRuntime.buildMessages` 不再单独发送 system 消息（引擎的 `renderedPrompt` 已含 `[SYSTEM_PROMPT]` 块）。
+
 ## 与 Harness 的数据模型映射
 
 | Harness | Memory Engine |
@@ -155,8 +164,8 @@ AgentRuntime.run
 
 - 记忆引擎的 `SessionKey` 和 Harness 的 `SessionKey` 字段一致，直接传。
 - `compactContext` 只有 `session` 一个参数；阈值在 `EngineConfig` 里配。
-- `buildContext` 若返回 `BUDGET_INSUFFICIENT`，Harness 应拒绝这次 run 并告诉用户（上下文塞不下），而不是硬发。
-- `compactionTriggered == true` 时 harness 侧要做三件事：**重建 system prompt、重新计量 token、发剪枝机会**（16-pipelines.md 16.3）。只信引擎的 `status` 不重建，会一直以为超阈值反复压。
+- `buildContext` 若返回 `BUDGET_INSUFFICIENT`，桥接做本地截断兜底（见「运行时行为」），不拒跑。
+- `compactionApplied == true` 时 harness 侧要做三件事：**重建 system prompt、重新计量 token、发剪枝机会**（16-pipelines.md 16.3）。只信引擎的 `status` 不重建，会一直以为超阈值反复压。
 - **不要**引入 `memory-storage-jvm`。
 
 ## 许可证提示

@@ -44,13 +44,16 @@ private class AttachGateway(private val reply: String) : ModelGateway {
 
 private class AttachMemory : MemoryAdapter {
     val userMessages: MutableList<String> = mutableListOf()
+    var lastRequest: ContextRequest? = null
     override suspend fun appendUserMessage(session: SessionKey, text: String, messageId: String) {
         userMessages += text
     }
     override suspend fun appendAssistantMessage(session: SessionKey, text: String, messageId: String): Unit = Unit
     override suspend fun appendToolMessage(session: SessionKey, callId: String, result: String): Unit = Unit
-    override suspend fun buildContext(session: SessionKey, request: ContextRequest): ContextResult =
-        ContextResult(renderedPrompt = "context", contextUsage = 0.0)
+    override suspend fun buildContext(session: SessionKey, request: ContextRequest): ContextResult {
+        lastRequest = request
+        return ContextResult(renderedPrompt = "context", contextUsage = 0.0)
+    }
     override suspend fun extractMemories(session: SessionKey): Unit = Unit
     override suspend fun compact(session: SessionKey): CompactionResult =
         CompactionResult(session = session, compacted = false)
@@ -125,6 +128,9 @@ class AttachmentContextTest {
             assertTrue(appended.startsWith("看看这个\n\n[附件]\n"))
             assertTrue(appended.contains("att-77"))
             assertTrue(appended.contains("size=1234"))
+            val contextRequest = assertNotNull(memory.lastRequest)
+            assertEquals("m-attach", contextRequest.currentUserMessageId)
+            assertTrue(contextRequest.currentUserMessage.startsWith("看看这个\n\n[附件]\n"))
         } finally {
             directory.deleteRecursively()
         }

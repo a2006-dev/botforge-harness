@@ -6,7 +6,6 @@ import com.botforge.harness.core.ContextResult
 import com.botforge.harness.core.ContextStatus
 import com.botforge.harness.core.MemoryAdapter
 import com.botforge.harness.core.SessionKey
-import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 
@@ -29,31 +28,19 @@ class DefaultContextManager(
         memoryAdapter.buildContext(request.session, request)
 
     suspend fun build(request: ContextRequest): ContextOutcome = lock.withLock {
-        val first = memoryAdapter.buildContext(request.session, request)
-        val triggered = first.compactionTriggered
-        val result = if (triggered) compactAndRebuild(request, first) else first
+        val result = memoryAdapter.buildContext(request.session, request)
+        val applied = result.compactionApplied
         val insufficient = result.status == ContextStatus.BUDGET_INSUFFICIENT
-        if (triggered) {
+        if (applied) {
             rebuildRequired[request.session] = true
         }
         ContextOutcome(
             result = result,
             accepted = !insufficient,
-            rebuildSystemPrompt = result.compactionTriggered,
-            remeasureTokens = result.compactionTriggered || insufficient,
+            rebuildSystemPrompt = applied,
+            remeasureTokens = applied || result.compactionTriggered || insufficient,
             rejectionReason = if (insufficient) budgetRejection(result) else null,
         )
-    }
-
-    private suspend fun compactAndRebuild(request: ContextRequest, first: ContextResult): ContextResult {
-        try {
-            memoryAdapter.compact(request.session)
-        } catch (cancelled: CancellationException) {
-            throw cancelled
-        } catch (_: Throwable) {
-            return first
-        }
-        return memoryAdapter.buildContext(request.session, request)
     }
 
     suspend fun consumeRebuildRequired(session: SessionKey): Boolean = lock.withLock {

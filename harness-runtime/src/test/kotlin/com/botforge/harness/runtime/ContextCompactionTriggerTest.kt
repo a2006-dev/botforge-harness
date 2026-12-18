@@ -9,16 +9,12 @@ import com.botforge.harness.core.SessionKey
 import kotlinx.coroutines.runBlocking
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
+import kotlin.test.assertTrue
 
-private const val COMPACTION_PROBE_FIRST_PROMPT: String = "probe-first-prompt"
-private const val COMPACTION_PROBE_SECOND_PROMPT: String = "probe-second-prompt"
 private val COMPACTION_PROBE_SESSION = SessionKey("qq", "bot-probe", ChatType.PRIVATE, "chat-probe")
 
-private class CompactionProbeMemory(
-    private val firstResult: ContextResult,
-    private val secondResult: ContextResult,
-    private val compactFailure: Throwable?,
-) : MemoryAdapter {
+private class CompactionProbeMemory(private val result: ContextResult) : MemoryAdapter {
 
     var buildCount: Int = 0
     var compactCount: Int = 0
@@ -31,13 +27,11 @@ private class CompactionProbeMemory(
 
     override suspend fun buildContext(session: SessionKey, request: ContextRequest): ContextResult {
         buildCount += 1
-        return if (buildCount == 1) firstResult else secondResult
+        return result
     }
 
     override suspend fun compact(session: SessionKey): CompactionResult {
         compactCount += 1
-        val failure = compactFailure
-        if (failure != null) throw failure
         return CompactionResult(session = session, compacted = true)
     }
 }
@@ -48,63 +42,61 @@ private fun compactionProbeRequest(): ContextRequest =
 class ContextCompactionTriggerTest {
 
     @Test
-    fun compactionRunsOnceAndContextIsRebuiltFromSecondRead() = runBlocking<Unit> {
+    fun compactionAppliedMarksRebuildWithoutCallingCompact() = runBlocking<Unit> {
         val memory = CompactionProbeMemory(
-            firstResult = ContextResult(
-                renderedPrompt = COMPACTION_PROBE_FIRST_PROMPT,
+            ContextResult(
+                renderedPrompt = "probe-prompt",
                 contextUsage = 0.72,
                 compactionTriggered = true,
+                compactionApplied = true,
             ),
-            secondResult = ContextResult(
-                renderedPrompt = COMPACTION_PROBE_SECOND_PROMPT,
-                contextUsage = 0.31,
-                compactionTriggered = false,
-            ),
-            compactFailure = null,
         )
-        val outcome = DefaultContextManager(memory).build(compactionProbeRequest())
-        assertEquals(1, memory.compactCount)
-        assertEquals(2, memory.buildCount)
-        assertEquals(COMPACTION_PROBE_SECOND_PROMPT, outcome.result.renderedPrompt)
-    }
-
-    @Test
-    fun compactionIsSkippedWhenNotTriggered() = runBlocking<Unit> {
-        val memory = CompactionProbeMemory(
-            firstResult = ContextResult(
-                renderedPrompt = COMPACTION_PROBE_FIRST_PROMPT,
-                contextUsage = 0.25,
-                compactionTriggered = false,
-            ),
-            secondResult = ContextResult(
-                renderedPrompt = COMPACTION_PROBE_SECOND_PROMPT,
-                contextUsage = 0.25,
-                compactionTriggered = false,
-            ),
-            compactFailure = null,
-        )
-        DefaultContextManager(memory).build(compactionProbeRequest())
+        val manager = DefaultContextManager(memory)
+        val outcome = manager.build(compactionProbeRequest())
+        assertTrue(outcome.accepted)
+        assertTrue(outcome.rebuildSystemPrompt)
+        assertTrue(outcome.remeasureTokens)
+        assertTrue(manager.rebuildRequired(COMPACTION_PROBE_SESSION))
         assertEquals(0, memory.compactCount)
         assertEquals(1, memory.buildCount)
     }
 
     @Test
-    fun failingCompactionFallsBackToFirstResult() = runBlocking<Unit> {
+    fun triggeredWithoutAppliedDoesNotRecompact() = runBlocking<Unit> {
         val memory = CompactionProbeMemory(
-            firstResult = ContextResult(
-                renderedPrompt = COMPACTION_PROBE_FIRST_PROMPT,
+            ContextResult(
+                renderedPrompt = "probe-prompt",
                 contextUsage = 0.72,
                 compactionTriggered = true,
+                compactionApplied = false,
             ),
-            secondResult = ContextResult(
-                renderedPrompt = COMPACTION_PROBE_SECOND_PROMPT,
-                contextUsage = 0.31,
-                compactionTriggered = false,
-            ),
-            compactFailure = IllegalStateException("probe compaction failure"),
         )
-        val outcome = DefaultContextManager(memory).build(compactionProbeRequest())
-        assertEquals(COMPACTION_PROBE_FIRST_PROMPT, outcome.result.renderedPrompt)
+        val manager = DefaultContextManager(memory)
+        val outcome = manager.build(compactionProbeRequest())
+        assertTrue(outcome.accepted)
+        assertFalse(outcome.rebuildSystemPrompt)
+        assertTrue(outcome.remeasureTokens)
+        assertFalse(manager.rebuildRequired(COMPACTION_PROBE_SESSION))
+        assertEquals(0, memory.compactCount)
+        assertEquals(1, memory.buildCount)
+    }
+
+    @Test
+    fun notTriggeredLeavesFlagsOff() = runBlocking<Unit> {
+        val memory = CompactionProbeMemory(
+            ContextResult(
+                renderedPrompt = "probe-prompt",
+                contextUsage = 0.25,
+                compactionTriggered = false,
+                compactionApplied = false,
+            ),
+        )
+        val manager = DefaultContextManager(memory)
+        val outcome = manager.build(compactionProbeRequest())
+        assertTrue(outcome.accepted)
+        assertFalse(outcome.rebuildSystemPrompt)
+        assertFalse(outcome.remeasureTokens)
+        assertEquals(0, memory.compactCount)
         assertEquals(1, memory.buildCount)
     }
 }

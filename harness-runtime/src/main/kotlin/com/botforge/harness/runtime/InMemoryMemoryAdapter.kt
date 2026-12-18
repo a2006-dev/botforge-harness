@@ -76,6 +76,33 @@ class InMemoryMemoryAdapter : MemoryAdapter {
 
     override suspend fun buildContext(session: SessionKey, request: ContextRequest): ContextResult {
         val stored = entries(session)
+        val initial = renderContext(request, stored, compactionTriggered = false, compactionApplied = false)
+        val compactionTriggered = initial.contextUsage >= request.compactThreshold
+        if (compactionTriggered && stored.size > KEEP_RECENT_LINES) {
+            val compaction = compact(session)
+            if (compaction.compacted) {
+                return renderContext(
+                    request,
+                    entries(session),
+                    compactionTriggered = true,
+                    compactionApplied = true,
+                )
+            }
+        }
+        return renderContext(
+            request,
+            stored,
+            compactionTriggered = compactionTriggered,
+            compactionApplied = false,
+        )
+    }
+
+    private fun renderContext(
+        request: ContextRequest,
+        stored: List<StoredEntry>,
+        compactionTriggered: Boolean,
+        compactionApplied: Boolean,
+    ): ContextResult {
         val parts = mutableListOf<String>()
         val systemIncluded = request.systemPrompt.isNotBlank()
         if (systemIncluded) parts.add(request.systemPrompt)
@@ -89,7 +116,6 @@ class InMemoryMemoryAdapter : MemoryAdapter {
         } else {
             (totalTokens.toDouble() / request.modelContextWindow.toDouble()).coerceIn(0.0, 1.0)
         }
-        val compactionTriggered = contextUsage >= request.compactThreshold
         val blocks = ArrayList<ContextBlock>()
         if (systemIncluded) {
             blocks.add(
@@ -114,6 +140,7 @@ class InMemoryMemoryAdapter : MemoryAdapter {
             renderedPrompt = renderedPrompt,
             contextUsage = contextUsage,
             compactionTriggered = compactionTriggered,
+            compactionApplied = compactionApplied,
             blocks = blocks,
             status = if (compactionTriggered) ContextStatus.TRIMMED else ContextStatus.OK,
             inputTokens = totalTokens,

@@ -55,6 +55,8 @@ class MemoryEnginePortBridgeTest {
     private class FakeMemoryEngine(
         private val contextStatus: EngineContextStatus = EngineContextStatus.OK,
         private val compactionStatus: EngineCompactionStatus = EngineCompactionStatus.COMPACTED,
+        private val compactionApplied: Boolean = false,
+        private val messages: List<EngineMessageRecord> = emptyList(),
     ) : MemoryEngine {
         val appended = mutableListOf<Pair<EngineSessionKey, EngineMemoryMessage>>()
         val contextRequests = mutableListOf<EngineContextRequest>()
@@ -103,6 +105,7 @@ class MemoryEnginePortBridgeTest {
                 injectedMemoryIds = emptyList(),
                 tokenizer = "conservative",
                 status = contextStatus,
+                compactionApplied = compactionApplied,
             )
         }
 
@@ -160,7 +163,7 @@ class MemoryEnginePortBridgeTest {
             session: EngineSessionKey,
             afterId: Long,
             limit: Int,
-        ): List<EngineMessageRecord> = emptyList()
+        ): List<EngineMessageRecord> = messages
 
         override suspend fun getMemories(
             session: EngineSessionKey,
@@ -243,7 +246,10 @@ class MemoryEnginePortBridgeTest {
 
     @Test
     fun buildContextForwardsRequestFieldsAndMapsResult() = runBlocking<Unit> {
-        val engine = FakeMemoryEngine(contextStatus = EngineContextStatus.TRIMMED)
+        val engine = FakeMemoryEngine(
+            contextStatus = EngineContextStatus.TRIMMED,
+            compactionApplied = true,
+        )
         val bridge = MemoryEnginePortBridge(engine, defaultModelId = "model-x", defaultContextWindow = 4096)
         val request = ContextRequest(
             session = SessionKey("qq", "bot-1", ChatType.GROUP, "chat-42"),
@@ -254,6 +260,8 @@ class MemoryEnginePortBridgeTest {
             compactThreshold = 0.5,
             targetUsageAfterCompact = 0.3,
             keepRecentMessages = 4,
+            currentUserMessageId = "m-9",
+            excludeMessageIds = setOf("m-8"),
         )
         val result = bridge.buildContext(scopeId, request)
         val forwarded = engine.contextRequests.single()
@@ -265,14 +273,95 @@ class MemoryEnginePortBridgeTest {
         assertEquals(0.3, forwarded.targetUsageAfterCompact, 0.0)
         assertEquals(4, forwarded.keepRecentMessages)
         assertEquals("model-x", forwarded.modelId)
+        assertEquals("m-9", forwarded.currentUserMessageId)
+        assertEquals(setOf("m-8"), forwarded.excludeMessageIds)
         assertEquals("rendered", result.renderedPrompt)
         assertEquals(0.3, result.contextUsage, 0.0)
         assertTrue(result.compactionTriggered)
+        assertTrue(result.compactionApplied)
         assertEquals(MemoryContextStatus.TRIMMED, result.status)
         assertEquals(42, result.inputTokens)
         assertEquals(listOf("RECENT_MESSAGES"), result.blocks.map { it.kind })
         assertEquals(listOf("history"), result.blocks.map { it.text })
         assertEquals(listOf(7), result.blocks.map { it.tokens })
+    }
+
+    @Test
+    fun budgetInsufficientFallsBackToOfflineTruncation() = runBlocking<Unit> {
+        val session = SessionKey("qq", "bot-1", ChatType.GROUP, "chat-42")
+        val engine = FakeMemoryEngine(
+            contextStatus = EngineContextStatus.BUDGET_INSUFFICIENT,
+            messages = listOf("h1", "h2", "h3", "h4").mapIndexed { index, messageId ->
+                EngineMessageRecord(
+                    id = index + 1L,
+                    sessionId = EngineSessionKey("qq", "bot-1", EngineChatType.GROUP, "chat-42").stableId(),
+                    session = EngineSessionKey("qq", "bot-1", EngineChatType.GROUP, "chat-42"),
+                    messageId = messageId,
+                    role = EngineMessageRole.USER,
+                    type = EngineMessageType.TEXT,
+                    content = "content-$messageId",
+                    createdAt = 0L,
+                )
+            },
+        )
+        val bridge = MemoryEnginePortBridge(
+            engine = engine,
+            fallbackTruncation = true,
+            defaultContextWindow = 4096,
+        )
+        val result = bridge.buildContext(
+            scopeId,
+            ContextRequest(
+                session = session,
+                currentUserMessage = "hello",
+                systemPrompt = "sys",
+                modelContextWindow = 4096,
+                keepRecentMessages = 2,
+                currentUserMessageId = "h4",
+            ),
+        )
+        assertEquals(MemoryContextStatus.TRIMMED, result.status)
+        assertTrue(result.renderedPrompt.contains("[历史已截断"))
+        assertTrue(result.renderedPrompt.contains("content-h3"))
+        assertFalse(result.renderedPrompt.contains("content-h1"))
+        assertFalse(result.renderedPrompt.contains("content-h4"))
+    }
+
+    @Test
+    fun budgetInsufficientStaysWhenFallbackDisabled() = runBlocking<Unit> {
+        val session = SessionKey("qq", "bot-1", ChatType.GROUP, "chat-42")
+        val engine = FakeMemoryEngine(
+            contextStatus = EngineContextStatus.BUDGET_INSUFFICIENT,
+            messages = listOf("h1", "h2", "h3", "h4").mapIndexed { index, messageId ->
+                EngineMessageRecord(
+                    id = index + 1L,
+                    sessionId = EngineSessionKey("qq", "bot-1", EngineChatType.GROUP, "chat-42").stableId(),
+                    session = EngineSessionKey("qq", "bot-1", EngineChatType.GROUP, "chat-42"),
+                    messageId = messageId,
+                    role = EngineMessageRole.USER,
+                    type = EngineMessageType.TEXT,
+                    content = "content-$messageId",
+                    createdAt = 0L,
+                )
+            },
+        )
+        val bridge = MemoryEnginePortBridge(
+            engine = engine,
+            fallbackTruncation = false,
+            defaultContextWindow = 4096,
+        )
+        val result = bridge.buildContext(
+            scopeId,
+            ContextRequest(
+                session = session,
+                currentUserMessage = "hello",
+                systemPrompt = "sys",
+                modelContextWindow = 4096,
+                keepRecentMessages = 2,
+                currentUserMessageId = "h4",
+            ),
+        )
+        assertEquals(MemoryContextStatus.BUDGET_INSUFFICIENT, result.status)
     }
 
     @Test
@@ -314,7 +403,7 @@ class MemoryEnginePortBridgeTest {
                 emit(ModelStreamEvent.Done)
             }
         }
-        val response = GatewayModelInvoker(gateway).invoke(
+        val response = GatewayModelInvoker(gateway, "model-x").invoke(
             EngineModelRequest(
                 modelId = "model-x",
                 systemPrompt = "sys",

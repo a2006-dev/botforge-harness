@@ -17,6 +17,7 @@ import com.botforge.harness.memory.SessionScopeIds
 import com.botforge.memory.ChatType as EngineChatType
 import com.botforge.memory.CompactionStatus as EngineCompactionStatus
 import com.botforge.memory.ContextBlock as EngineContextBlock
+import com.botforge.memory.ContextBlockType
 import com.botforge.memory.ContextRequest as EngineContextRequest
 import com.botforge.memory.ContextResult as EngineContextResult
 import com.botforge.memory.ContextStatus as EngineContextStatus
@@ -27,18 +28,27 @@ import com.botforge.memory.MessageRecord as EngineMessageRecord
 import com.botforge.memory.MessageRole as EngineMessageRole
 import com.botforge.memory.MessageType as EngineMessageType
 import com.botforge.memory.SessionKey as EngineSessionKey
+import com.botforge.memory.TokenBudget
+import com.botforge.memory.TokenizerRegistry
+import com.botforge.memory.formatMessageForPrompt
 import kotlinx.serialization.decodeFromString
 
 private const val MIN_COMPACT_THRESHOLD: Double = 0.1
 private const val MAX_COMPACT_THRESHOLD: Double = 0.95
 private const val TOOL_CALL_MESSAGE_ID_INFIX: String = ":tool_call:"
 private const val TITLE_CONTENT_SEPARATOR: String = ": "
+private const val TRUNCATION_NOTICE: String = "[历史已截断，仅保留最近消息]"
+private const val MAX_HISTORY_FETCH: Int = 4000
 
 class MemoryEnginePortBridge(
     private val engine: MemoryEngine,
     private val defaultModelId: String = DEFAULT_MODEL_ID,
     private val defaultContextWindow: Int = DEFAULT_CONTEXT_WINDOW,
+    private val fallbackTruncation: Boolean = false,
+    private val modelInvoker: GatewayModelInvoker? = null,
 ) : MemoryEnginePort {
+
+    val modelFailureCount: Int get() = modelInvoker?.failureCount ?: 0
 
     override suspend fun appendMessage(sessionScopeId: String, message: MemoryMessage): MessageRecord {
         val session = sessionKeyOf(sessionScopeId)
@@ -71,20 +81,81 @@ class MemoryEnginePortBridge(
     }
 
     override suspend fun buildContext(sessionScopeId: String, request: ContextRequest): MemoryContextResult {
-        val result = engine.buildContext(
-            EngineContextRequest(
-                session = sessionKeyOf(sessionScopeId),
-                currentUserMessage = request.currentUserMessage,
-                systemPrompt = request.systemPrompt,
-                toolDefinitions = request.toolDefinitions,
-                modelContextWindow = request.modelContextWindow.takeIf { it > 0 } ?: defaultContextWindow,
-                compactThreshold = request.compactThreshold.coerceIn(MIN_COMPACT_THRESHOLD, MAX_COMPACT_THRESHOLD),
-                targetUsageAfterCompact = request.targetUsageAfterCompact,
-                keepRecentMessages = request.keepRecentMessages,
-                modelId = defaultModelId,
-            ),
+        val engineRequest = EngineContextRequest(
+            session = sessionKeyOf(sessionScopeId),
+            currentUserMessage = request.currentUserMessage,
+            systemPrompt = request.systemPrompt,
+            toolDefinitions = request.toolDefinitions,
+            modelContextWindow = request.modelContextWindow.takeIf { it > 0 } ?: defaultContextWindow,
+            compactThreshold = request.compactThreshold.coerceIn(MIN_COMPACT_THRESHOLD, MAX_COMPACT_THRESHOLD),
+            targetUsageAfterCompact = request.targetUsageAfterCompact,
+            keepRecentMessages = request.keepRecentMessages,
+            modelId = defaultModelId,
+            currentUserMessageId = request.currentUserMessageId,
+            excludeMessageIds = request.excludeMessageIds,
         )
-        return result.toHarness()
+        val result = engine.buildContext(engineRequest)
+        val effective = if (fallbackTruncation && result.status == EngineContextStatus.BUDGET_INSUFFICIENT) {
+            truncateFallback(engineRequest) ?: result
+        } else result
+        return effective.toHarness()
+    }
+
+    private suspend fun truncateFallback(request: EngineContextRequest): EngineContextResult? {
+        val tokenizer = TokenizerRegistry.counterFor(DEFAULT_MODEL_ID)
+        val window = request.effectiveContextWindow
+        val reservedOut = request.maxOutputTokens.coerceIn(0, window / 2)
+        val usable = (window - reservedOut).coerceAtLeast(0)
+        val exclude = request.excludeMessageIds + listOfNotNull(request.currentUserMessageId)
+        val keep = request.keepRecentMessages.coerceAtLeast(0)
+        val history = engine.getMessages(request.session, 0L, MAX_HISTORY_FETCH)
+            .filter { it.messageId !in exclude }
+            .takeLast(keep)
+        val blocks = ArrayList<EngineContextBlock>()
+        if (request.systemPrompt.isNotBlank()) {
+            blocks += EngineContextBlock(ContextBlockType.SYSTEM_PROMPT, request.systemPrompt, tokenizer.count(request.systemPrompt), listOf("system"))
+        }
+        if (history.isNotEmpty()) {
+            val text = TRUNCATION_NOTICE + "\n" + history.joinToString("\n") { formatMessageForPrompt(it) }
+            blocks += EngineContextBlock(ContextBlockType.RECENT_MESSAGES, text, tokenizer.count(text), history.map { it.messageId })
+        }
+        blocks += EngineContextBlock(ContextBlockType.CURRENT_USER_MESSAGE, request.currentUserMessage, tokenizer.count(request.currentUserMessage))
+        val rendered = buildString {
+            if (request.toolDefinitions.isNotEmpty()) {
+                append("[TOOL_DEFINITIONS]\n")
+                append(request.toolDefinitions.joinToString("\n"))
+                append("\n\n")
+            }
+            append(blocks.joinToString("\n\n") { "[${it.type.name}]\n${it.text}" })
+        }
+        val estimated = tokenizer.count(rendered)
+        if (estimated > usable) return null
+        val systemTokens = tokenizer.count(request.systemPrompt)
+        val toolTokens = request.toolDefinitions.sumOf { tokenizer.count(it) }
+        val currentTokens = tokenizer.count(request.currentUserMessage)
+        return EngineContextResult(
+            session = request.session,
+            blocks = blocks,
+            renderedPrompt = rendered,
+            estimatedRequestTokens = estimated,
+            budget = TokenBudget(
+                contextWindow = window,
+                systemPromptTokens = systemTokens,
+                toolDefinitionTokens = toolTokens,
+                longTermMemoryTokens = 0,
+                taskContextTokens = 0,
+                currentUserTokens = currentTokens,
+                reservedOutputTokens = reservedOut,
+            ),
+            contextUsage = estimated.toDouble() / usable.coerceAtLeast(1),
+            activeSummaryVersion = null,
+            coveredUntilMessageId = 0L,
+            compactionTriggered = true,
+            injectedMemoryIds = emptyList(),
+            tokenizer = tokenizer.name,
+            status = EngineContextStatus.TRIMMED,
+            compactionApplied = false,
+        )
     }
 
     override suspend fun extractMemories(sessionScopeId: String, modelId: String): List<MemoryRecord> =
@@ -160,6 +231,7 @@ class MemoryEnginePortBridge(
             renderedPrompt = renderedPrompt,
             contextUsage = contextUsage,
             compactionTriggered = compactionTriggered,
+            compactionApplied = compactionApplied,
             blocks = blocks.map { it.toHarness() },
             status = status.toHarnessStatus(),
             inputTokens = estimatedRequestTokens,

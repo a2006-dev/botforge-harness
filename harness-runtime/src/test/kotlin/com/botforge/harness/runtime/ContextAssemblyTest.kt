@@ -64,7 +64,12 @@ class ContextAssemblyTest {
 
     @Test
     fun compactionFlagsRebuildAndRemeasure() = runBlocking<Unit> {
-        val result = ContextResult(renderedPrompt = "p", contextUsage = 0.5, compactionTriggered = true)
+        val result = ContextResult(
+            renderedPrompt = "p",
+            contextUsage = 0.5,
+            compactionTriggered = true,
+            compactionApplied = true,
+        )
         val manager = DefaultContextManager(ScriptedContextMemory(result))
         val outcome = manager.build(contextRequest())
         assertTrue(outcome.accepted && outcome.rebuildSystemPrompt && outcome.remeasureTokens)
@@ -104,6 +109,26 @@ class InMemoryMemoryAdapterRoundTripTest {
             "",
             adapter.buildContext(OTHER_SESSION, ContextRequest(OTHER_SESSION, "next", "  ")).renderedPrompt,
         )
+    }
+}
+
+class InMemoryCompactionInlineTest {
+
+    @Test
+    fun buildContextCompactsStoredEntriesInlineWhenTriggered() = runBlocking<Unit> {
+        val adapter = InMemoryMemoryAdapter()
+        for (index in 0..9) {
+            adapter.appendUserMessage(CONTEXT_SESSION, "m$index", "id-$index")
+        }
+        val result = adapter.buildContext(
+            CONTEXT_SESSION,
+            ContextRequest(CONTEXT_SESSION, "next", "sys", modelContextWindow = 20),
+        )
+        assertTrue(result.compactionTriggered)
+        assertTrue(result.compactionApplied)
+        assertTrue(result.renderedPrompt.contains("compacted messages: 2"))
+        assertFalse(result.renderedPrompt.contains("user: m0"))
+        assertTrue(result.renderedPrompt.contains("user: m9"))
     }
 }
 

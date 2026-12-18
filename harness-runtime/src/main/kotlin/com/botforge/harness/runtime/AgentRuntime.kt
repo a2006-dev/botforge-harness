@@ -195,7 +195,9 @@ class DefaultAgentRuntime(
         } else {
             request.input.text
         }
-        memoryAdapter.appendUserMessage(session, userMessageText, request.input.messageId)
+        var currentUserMessage = userMessageText
+        var currentUserMessageId = request.input.messageId
+        memoryAdapter.appendUserMessage(session, userMessageText, currentUserMessageId)
         val tools = toolFilter(toolRegistry.list())
         val exposedToolNames = tools.map { it.name }.toSet()
         val skills: List<Skill> = try {
@@ -226,10 +228,11 @@ class DefaultAgentRuntime(
             val contextOutcome = contextManager.build(
                 ContextRequest(
                     session = session,
-                    currentUserMessage = request.input.text,
+                    currentUserMessage = currentUserMessage,
                     systemPrompt = systemPrompt,
                     toolDefinitions = tools.map { it.name },
                     modelContextWindow = modelContextWindow,
+                    currentUserMessageId = currentUserMessageId,
                 )
             )
             if (!contextOutcome.accepted) {
@@ -250,7 +253,7 @@ class DefaultAgentRuntime(
                     )
                 )
             }
-            val messages = buildMessages(systemPrompt, contextOutcome.result)
+            val messages = buildMessages(contextOutcome.result)
             if (contextOutcome.result.compactionTriggered) {
                 val before = tokenMeter.snapshot(runId).totalTokens
                 val after = tokenMeter.measure(messages, tools).totalTokens
@@ -285,7 +288,10 @@ class DefaultAgentRuntime(
                     return RunResult.Failed(IllegalStateException(EMPTY_RESPONSE_EXHAUSTED_REASON))
                 }
                 emptyCorrections += 1
-                memoryAdapter.appendUserMessage(session, EMPTY_RESPONSE_CORRECTION, idFactory())
+                val correctionId = idFactory()
+                memoryAdapter.appendUserMessage(session, EMPTY_RESPONSE_CORRECTION, correctionId)
+                currentUserMessage = EMPTY_RESPONSE_CORRECTION
+                currentUserMessageId = correctionId
                 continue
             }
             if (toolCalls.isEmpty()) {
@@ -510,9 +516,8 @@ class DefaultAgentRuntime(
         return if (path == null) pruned else "$pruned\n完整内容在 $path，可用 read_file 工具读"
     }
 
-    private fun buildMessages(systemPrompt: String, context: ContextResult): List<ChatMessage> {
+    private fun buildMessages(context: ContextResult): List<ChatMessage> {
         val messages = mutableListOf<ChatMessage>()
-        if (systemPrompt.isNotBlank()) messages += ChatMessage.system(systemPrompt)
         val contextText = if (context.renderedPrompt.isNotBlank()) context.renderedPrompt
         else context.blocks.joinToString("\n\n") { it.text }
         if (contextText.isNotBlank()) messages += ChatMessage.user(contextText)

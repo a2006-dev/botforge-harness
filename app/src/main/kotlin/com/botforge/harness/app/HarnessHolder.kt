@@ -16,7 +16,6 @@ import com.botforge.harness.memory.MemoryEngineAdapter
 import com.botforge.harness.memory.engine.MemoryEngineFactory
 import com.botforge.harness.model.DefaultModelGateway
 import com.botforge.harness.model.DefaultModelProviderFactory
-import com.botforge.harness.model.ResolvedModelConfig
 import com.botforge.harness.runtime.AssembledHarness
 import com.botforge.harness.runtime.DefaultAgentRuntime
 import com.botforge.harness.runtime.DefaultScheduler
@@ -49,7 +48,9 @@ class HarnessHolder(context: Context) {
 
     val toolLedger: ToolLedgerSqlite = ToolLedgerSqlite(appContext)
 
-    private val memoryDao: AndroidMemoryDao = AndroidMemoryDao(appContext, MEMORY_DB_NAME)
+    private val memoryDaoDelegate: Lazy<AndroidMemoryDao> = lazy(LazyThreadSafetyMode.SYNCHRONIZED) {
+        AndroidMemoryDao(appContext, MEMORY_DB_NAME)
+    }
 
     val settings: HarnessSettings = HarnessSettings(appContext)
 
@@ -65,42 +66,42 @@ class HarnessHolder(context: Context) {
         val resolved = settings.toResolvedConfig(settings.loadModel())
         val pluginsDir = appContext.filesDir.toPath().resolve(PLUGINS_DIR_NAME)
         val modelId = resolved?.modelName ?: DefaultAgentRuntime.DEFAULT_MODEL_ID
+        val gateway: ModelGateway? = resolved?.let {
+            DefaultModelGateway(listOf(DefaultModelProviderFactory.create(it)))
+        }
         val port = MemoryEngineFactory.createPort(
-            dao = memoryDao,
+            dao = memoryDaoDelegate.value,
             modelId = modelId,
             modelContextWindow = DefaultAgentRuntime.DEFAULT_MODEL_WINDOW,
-            gateway = resolved?.let { memoryGateway(it) },
+            gateway = gateway,
         )
         val adapter = MemoryEngineAdapter(port, modelId)
-        if (resolved == null) {
-            HarnessAssembly.build(
-                HarnessConfig(
-                    baseDir = appContext.filesDir.toPath(),
-                    taskStore = runStore,
-                    modelGateway = OfflineModelGateway(),
-                    modelId = DefaultAgentRuntime.DEFAULT_MODEL_ID,
-                    pluginsDir = pluginsDir,
-                    shellExecutorFactory = shellExecutorFactory,
-                    approvalStore = approvalStore,
-                    toolLedger = toolLedger,
-                    memoryAdapter = adapter,
-                )
+        val config = if (resolved == null) {
+            HarnessConfig(
+                baseDir = appContext.filesDir.toPath(),
+                taskStore = runStore,
+                modelGateway = OfflineModelGateway(),
+                modelId = DefaultAgentRuntime.DEFAULT_MODEL_ID,
+                pluginsDir = pluginsDir,
+                shellExecutorFactory = shellExecutorFactory,
+                approvalStore = approvalStore,
+                toolLedger = toolLedger,
+                memoryAdapter = adapter,
             )
         } else {
-            HarnessAssembly.build(
-                HarnessConfig(
-                    baseDir = appContext.filesDir.toPath(),
-                    taskStore = runStore,
-                    modelId = resolved.modelName,
-                    pluginsDir = pluginsDir,
-                    resolvedModelConfig = resolved,
-                    shellExecutorFactory = shellExecutorFactory,
-                    approvalStore = approvalStore,
-                    toolLedger = toolLedger,
-                    memoryAdapter = adapter,
-                )
+            HarnessConfig(
+                baseDir = appContext.filesDir.toPath(),
+                taskStore = runStore,
+                modelGateway = gateway,
+                modelId = resolved.modelName,
+                pluginsDir = pluginsDir,
+                shellExecutorFactory = shellExecutorFactory,
+                approvalStore = approvalStore,
+                toolLedger = toolLedger,
+                memoryAdapter = adapter,
             )
         }
+        HarnessAssembly.build(config)
     }
 
     val assembled: AssembledHarness
@@ -143,14 +144,11 @@ class HarnessHolder(context: Context) {
         if (assembledDelegate.isInitialized()) {
             assembledDelegate.value.close()
         }
-        runCatching { memoryDao.close() }
+        if (memoryDaoDelegate.isInitialized()) runCatching { memoryDaoDelegate.value.close() }
         runCatching { runStore.close() }
         runCatching { approvalStore.close() }
         runCatching { toolLedger.close() }
     }
-
-    private fun memoryGateway(resolved: ResolvedModelConfig): ModelGateway =
-        DefaultModelGateway(listOf(DefaultModelProviderFactory.create(resolved)))
 
     private companion object {
         const val PLUGINS_DIR_NAME = "plugins"

@@ -16,7 +16,7 @@ object MemoryEngineFactory {
         gateway: ModelGateway? = null,
         allowGlobalMemoryWrite: Boolean = false,
     ): MemoryEnginePortBridge {
-        val invoker: ModelInvoker? = gateway?.let { GatewayModelInvoker(it) }
+        val invoker: GatewayModelInvoker? = gateway?.let { GatewayModelInvoker(it, modelId) }
         val engine: MemoryEngine = MemoryEngines.create(
             dao = dao,
             config = EngineConfig(modelContextWindow = modelContextWindow, modelId = modelId),
@@ -27,6 +27,8 @@ object MemoryEngineFactory {
             engine = engine,
             defaultModelId = modelId,
             defaultContextWindow = modelContextWindow,
+            fallbackTruncation = gateway == null,
+            modelInvoker = invoker,
         )
     }
 }

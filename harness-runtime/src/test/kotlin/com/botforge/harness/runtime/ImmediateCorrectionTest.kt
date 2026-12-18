@@ -55,6 +55,7 @@ private class CorrectionGateway(
 private class RecordingMemory : MemoryAdapter {
     val userMessages: MutableList<String> = mutableListOf()
     val toolMessages: MutableList<String> = mutableListOf()
+    val requests: MutableList<ContextRequest> = mutableListOf()
     override suspend fun appendUserMessage(session: SessionKey, text: String, messageId: String) {
         userMessages += text
     }
@@ -62,8 +63,10 @@ private class RecordingMemory : MemoryAdapter {
     override suspend fun appendToolMessage(session: SessionKey, callId: String, result: String) {
         toolMessages += result
     }
-    override suspend fun buildContext(session: SessionKey, request: ContextRequest): ContextResult =
-        ContextResult(renderedPrompt = "context", contextUsage = 0.0)
+    override suspend fun buildContext(session: SessionKey, request: ContextRequest): ContextResult {
+        requests += request
+        return ContextResult(renderedPrompt = "context", contextUsage = 0.0)
+    }
     override suspend fun extractMemories(session: SessionKey): Unit = Unit
     override suspend fun compact(session: SessionKey): CompactionResult =
         CompactionResult(session = session, compacted = false)
@@ -158,6 +161,25 @@ class ImmediateCorrectionTest {
         val outcome = runtime.run(singleRequest()).await()
         assertEquals("ok", (outcome as RunResult.Completed).finalText)
         assertEquals(listOf("hi", CORRECTION_TEXT), memory.userMessages)
+    }
+
+    @Test
+    fun correctionTurnUsesCorrectionMessageIdAsCurrent() = runBlocking<Unit> {
+        val memory = RecordingMemory()
+        val gateway = CorrectionGateway(
+            listOf(
+                listOf(ModelStreamEvent.Done),
+                listOf(ModelStreamEvent.TextDelta("ok"), ModelStreamEvent.Done),
+            ),
+        )
+        val runtime = buildRuntime(gateway, memory, ScriptedRegistry(emptyList()), this)
+        val outcome = runtime.run(singleRequest()).await()
+        assertEquals("ok", (outcome as RunResult.Completed).finalText)
+        assertEquals(2, memory.requests.size)
+        assertEquals("m1", memory.requests[0].currentUserMessageId)
+        val second = memory.requests[1]
+        assertEquals(CORRECTION_TEXT, second.currentUserMessage)
+        assertTrue(second.currentUserMessageId != null && second.currentUserMessageId != "m1")
     }
 
     @Test
