@@ -153,7 +153,14 @@ class AndroidMemoryDao(
     }
 
     private fun mapMessage(c: Cursor): MessageRecord {
-        fun str(col: String): String? = if (c.getColumnIndex(col) >= 0 && !c.isNull(c.getColumnIndex(col))) c.getString(c.getColumnIndex(col)) else null
+        fun str(col: String): String? {
+            return try {
+                val i = c.getColumnIndexOrThrow(col)
+                if (c.isNull(i)) null else c.getString(i)
+            } catch (_: Exception) {
+                null
+            }
+        }
         val session = SessionKey.parse(c.getString(c.getColumnIndexOrThrow("session_id")))
         return MessageRecord(
             id = c.getLong(c.getColumnIndexOrThrow("id")),
@@ -376,7 +383,14 @@ class AndroidMemoryDao(
     }
 
     private fun mapMemoryRecord(c: Cursor): MemoryRecord {
-        fun str(col: String): String? = if (c.getColumnIndex(col) >= 0 && !c.isNull(c.getColumnIndex(col))) c.getString(c.getColumnIndex(col)) else null
+        fun str(col: String): String? {
+            return try {
+                val i = c.getColumnIndexOrThrow(col)
+                if (c.isNull(i)) null else c.getString(i)
+            } catch (_: Exception) {
+                null
+            }
+        }
         return MemoryRecord(
             memoryId = c.getString(c.getColumnIndexOrThrow("memory_id")),
             scope = MemoryScope.valueOf(c.getString(c.getColumnIndexOrThrow("scope"))),
@@ -537,6 +551,14 @@ class AndroidMemoryDao(
     }
 
     private fun mapSummary(c: Cursor): SessionSummaryRecord {
+        fun str(col: String): String? {
+            return try {
+                val i = c.getColumnIndexOrThrow(col)
+                if (c.isNull(i)) null else c.getString(i)
+            } catch (_: Exception) {
+                null
+            }
+        }
         val map = Json.parse(c.getString(c.getColumnIndexOrThrow("summary_json"))) as Map<*, *>
         return SessionSummaryRecord(
             id = c.getLong(c.getColumnIndexOrThrow("id")),
@@ -548,7 +570,7 @@ class AndroidMemoryDao(
             renderedText = c.getString(c.getColumnIndexOrThrow("rendered_text")),
             tokenEstimate = c.getInt(c.getColumnIndexOrThrow("token_estimate")),
             isActive = c.getInt(c.getColumnIndexOrThrow("is_active")) == 1,
-            generatorModel = if (c.isNull(c.getColumnIndex("generator_model"))) null else c.getString(c.getColumnIndex("generator_model")),
+            generatorModel = str("generator_model"),
             createdAt = c.getLong(c.getColumnIndexOrThrow("created_at")),
         )
     }
@@ -572,11 +594,19 @@ class AndroidMemoryDao(
     override fun taskContext(sessionId: String): TaskContextRecord? = locked {
         db().rawQuery("SELECT * FROM task_contexts WHERE session_id=?", arrayOf(sessionId)).use { c ->
             if (!c.moveToFirst()) return@use null
+            fun str(col: String): String? {
+                return try {
+                    val i = c.getColumnIndexOrThrow(col)
+                    if (c.isNull(i)) null else c.getString(i)
+                } catch (_: Exception) {
+                    null
+                }
+            }
             return@use TaskContextRecord(
                 sessionId = c.getString(c.getColumnIndexOrThrow("session_id")),
-                goal = if (c.isNull(c.getColumnIndex("goal"))) null else c.getString(c.getColumnIndex("goal")),
+                goal = str("goal"),
                 completedSteps = parseStringList(c.getString(c.getColumnIndexOrThrow("completed_steps"))),
-                currentStep = if (c.isNull(c.getColumnIndex("current_step"))) null else c.getString(c.getColumnIndex("current_step")),
+                currentStep = str("current_step"),
                 decisions = parseStringList(c.getString(c.getColumnIndexOrThrow("decisions"))),
                 pendingQuestions = parseStringList(c.getString(c.getColumnIndexOrThrow("pending_questions"))),
                 toolStates = parseStringMap(c.getString(c.getColumnIndexOrThrow("tool_states"))),
