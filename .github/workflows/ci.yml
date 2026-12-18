@@ -25,12 +25,25 @@ jobs:
           python3 - <<'PY'
           text = open('/tmp/build.log', errors='replace').read()
           lines = [l.rstrip() for l in text.splitlines() if l.strip()]
-          errors = [l for l in lines if l.startswith('e: ')]
-          failures = [l for l in lines if ' FAILED' in l or 'AssertionError' in l or 'expected:' in l or 'tests completed' in l or 'Could not ' in l or 'What went wrong' in l]
-          warnings = [l for l in lines if l.startswith('w: ')]
-          picked = errors[:60] + failures[:40]
+          picked = []
+          seen = set()
+          def add(i):
+              if 0 <= i < len(lines) and i not in seen:
+                  seen.add(i)
+                  picked.append(lines[i])
+          for i, l in enumerate(lines):
+              if l.startswith('e: '):
+                  add(i)
+          keys = (' FAILED', 'AssertionError', 'expected:', 'tests completed', 'Could not ', 'What went wrong', 'Lint', 'lint', 'Error:', 'error:', 'FAILURE:')
+          hits = [i for i, l in enumerate(lines) if any(k in l for k in keys)]
+          for i in hits[:40]:
+              for j in range(i, i + 12):
+                  add(j)
           if not picked:
-              picked = warnings[:20] if warnings else lines[-60:]
+              for l in [l for l in lines if l.startswith('w: ')][:20]:
+                  picked.append(l)
+          if not picked:
+              picked = lines[-60:]
           chunks = []
           cur = []
           size = 0
@@ -43,8 +56,14 @@ jobs:
                   size = 0
           if cur:
               chunks.append('\n'.join(cur))
-          for chunk in chunks[:12]:
+          for chunk in chunks[:40]:
               msg = chunk.replace('%', '%25').replace('\r', '').replace('\n', '%0A')
               print('::error::' + msg)
           PY
           exit $code
+      - name: Upload build log
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: build-log
+          path: /tmp/build.log
