@@ -25,8 +25,12 @@ jobs:
           python3 - <<'PY'
           text = open('/tmp/build.log', errors='replace').read()
           lines = [l.rstrip() for l in text.splitlines() if l.strip()]
-          errs = [l for l in lines if l.startswith('e: ') or l.startswith('w: ')]
-          picked = errs[:80] if errs else lines[-60:]
+          errors = [l for l in lines if l.startswith('e: ')]
+          failures = [l for l in lines if ' FAILED' in l or 'AssertionError' in l or 'expected:' in l or 'tests completed' in l or 'Could not ' in l or 'What went wrong' in l]
+          warnings = [l for l in lines if l.startswith('w: ')]
+          picked = errors[:60] + failures[:40]
+          if not picked:
+              picked = warnings[:20] if warnings else lines[-60:]
           chunks = []
           cur = []
           size = 0
