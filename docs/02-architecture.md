@@ -34,7 +34,7 @@ app (Android 入口)
         ├── harness-core     无 Android 依赖，纯 Kotlin
         ├── harness-model    ModelGateway + providers
         ├── harness-tools    ToolRegistry + ToolExecutor
-        ├── harness-memory   MemoryAdapter → memory-core/memory-storage-android
+        ├── harness-memory   MemoryAdapter（MemoryAdapter 契约 + 端口）
         ├── harness-plugins  PluginManager
         ├── harness-mcp      McpManager
         └── harness-skills   SkillRegistry
@@ -44,7 +44,7 @@ app (Android 入口)
 - `harness-core` 不依赖 Android；可在 JVM 单测。
 - 各能力实现依赖 `harness-core` 的接口，不反向。
 - `harness-runtime` 是唯一把它们接起来的地方（手动注入）。
-- Memory Engine 的 `memory-core` / `memory-storage-android` 只被 `harness-memory` 引用。
+- Memory Engine 的 `memory-core` / `memory-storage-android` 只被 `harness-memory-engine` 引用。
 
 ## Kotlin 模块结构（Gradle）
 
@@ -54,7 +54,10 @@ app (Android 入口)
 :harness-core         接口、数据模型、事件、策略引擎、会话、任务存储
 :harness-model        ModelGateway、各 provider 适配器
 :harness-tools        ToolRegistry、ToolExecutor、内置工具
-:harness-memory       MemoryAdapter（桥接 Memory Engine）
+:harness-memory       MemoryAdapter、MemoryEnginePort 契约
+:harness-memory-engine MemoryEngine 桥接（MemoryEnginePortBridge、GatewayModelInvoker）
+:memory-core          BotForge-MemoryEngine 核心（来自 BotForge-MemoryEngine v0.2.4）
+:memory-storage-android BotForge-MemoryEngine Android SQLite 存储（AndroidMemoryDao）
 :harness-plugins      PluginManager、目录扫描、描述符解析
 :harness-mcp          McpManager（自写 HTTP JSON-RPC 客户端）
 :harness-skills       SkillRegistry

@@ -4,8 +4,6 @@ import android.content.Context
 import com.botforge.harness.android.shell.RootShellExecutor
 import com.botforge.harness.android.shell.ShizukuShellExecutor
 import com.botforge.harness.android.store.ApprovalStoreSqlite
-import com.botforge.harness.android.store.MemoryStoreSqlite
-import com.botforge.harness.android.store.PersistentMemoryAdapter
 import com.botforge.harness.android.store.RunStoreSqlite
 import com.botforge.harness.android.store.ToolLedgerSqlite
 import com.botforge.harness.core.ModelGateway
@@ -14,6 +12,11 @@ import com.botforge.harness.core.ModelStreamEvent
 import com.botforge.harness.core.PrivilegeTier
 import com.botforge.harness.core.ShellExecutorFactory
 import com.botforge.harness.core.ToolRegistry
+import com.botforge.harness.memory.MemoryEngineAdapter
+import com.botforge.harness.memory.engine.MemoryEngineFactory
+import com.botforge.harness.model.DefaultModelGateway
+import com.botforge.harness.model.DefaultModelProviderFactory
+import com.botforge.harness.model.ResolvedModelConfig
 import com.botforge.harness.runtime.AssembledHarness
 import com.botforge.harness.runtime.DefaultAgentRuntime
 import com.botforge.harness.runtime.DefaultScheduler
@@ -21,6 +24,7 @@ import com.botforge.harness.runtime.HarnessAssembly
 import com.botforge.harness.runtime.HarnessConfig
 import com.botforge.harness.tools.shell.AppShellExecutor
 import com.botforge.harness.tools.shell.ShellExecutorFactoryImpl
+import com.botforge.memory.storage.android.AndroidMemoryDao
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -45,9 +49,7 @@ class HarnessHolder(context: Context) {
 
     val toolLedger: ToolLedgerSqlite = ToolLedgerSqlite(appContext)
 
-    private val memoryStore: MemoryStoreSqlite = MemoryStoreSqlite(appContext)
-
-    private val memoryAdapter: PersistentMemoryAdapter = PersistentMemoryAdapter(memoryStore)
+    private val memoryDao: AndroidMemoryDao = AndroidMemoryDao(appContext, MEMORY_DB_NAME)
 
     val settings: HarnessSettings = HarnessSettings(appContext)
 
@@ -62,6 +64,14 @@ class HarnessHolder(context: Context) {
     private val assembledDelegate = lazy(LazyThreadSafetyMode.SYNCHRONIZED) {
         val resolved = settings.toResolvedConfig(settings.loadModel())
         val pluginsDir = appContext.filesDir.toPath().resolve(PLUGINS_DIR_NAME)
+        val modelId = resolved?.modelName ?: DefaultAgentRuntime.DEFAULT_MODEL_ID
+        val port = MemoryEngineFactory.createPort(
+            dao = memoryDao,
+            modelId = modelId,
+            modelContextWindow = DefaultAgentRuntime.DEFAULT_MODEL_WINDOW,
+            gateway = resolved?.let { memoryGateway(it) },
+        )
+        val adapter = MemoryEngineAdapter(port, modelId)
         if (resolved == null) {
             HarnessAssembly.build(
                 HarnessConfig(
@@ -73,7 +83,7 @@ class HarnessHolder(context: Context) {
                     shellExecutorFactory = shellExecutorFactory,
                     approvalStore = approvalStore,
                     toolLedger = toolLedger,
-                    memoryAdapter = memoryAdapter,
+                    memoryAdapter = adapter,
                 )
             )
         } else {
@@ -87,7 +97,7 @@ class HarnessHolder(context: Context) {
                     shellExecutorFactory = shellExecutorFactory,
                     approvalStore = approvalStore,
                     toolLedger = toolLedger,
-                    memoryAdapter = memoryAdapter,
+                    memoryAdapter = adapter,
                 )
             )
         }
@@ -133,14 +143,18 @@ class HarnessHolder(context: Context) {
         if (assembledDelegate.isInitialized()) {
             assembledDelegate.value.close()
         }
+        runCatching { memoryDao.close() }
         runCatching { runStore.close() }
         runCatching { approvalStore.close() }
         runCatching { toolLedger.close() }
-        runCatching { memoryStore.close() }
     }
+
+    private fun memoryGateway(resolved: ResolvedModelConfig): ModelGateway =
+        DefaultModelGateway(listOf(DefaultModelProviderFactory.create(resolved)))
 
     private companion object {
         const val PLUGINS_DIR_NAME = "plugins"
+        const val MEMORY_DB_NAME = "memengine.db"
     }
 }
 

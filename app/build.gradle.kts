@@ -33,6 +33,8 @@ dependencies {
     implementation(project(":harness-tools"))
     implementation(project(":harness-model"))
     implementation(project(":harness-memory"))
+    implementation(project(":harness-memory-engine"))
+    implementation(project(":memory-storage-android"))
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-core:1.10.2")
     implementation("org.jetbrains.kotlinx:kotlinx-serialization-json:1.9.0")
     implementation("androidx.work:work-runtime-ktx:2.10.0")

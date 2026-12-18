@@ -102,6 +102,12 @@ val ctx = engine.buildContext(
 
 **Harness 不需要自己去重——写之前引擎已经管。**
 
+## 落地方式
+
+- `memory-core` 与 `memory-storage-android` 的源码原样复制到本仓库（`:memory-core`、`:memory-storage-android`），不改引擎代码。
+- `:harness-memory-engine` 提供桥接：`MemoryEnginePortBridge` 实现 `MemoryEnginePort` 并转发给 `com.botforge.memory.MemoryEngine`；`GatewayModelInvoker` 实现 `ModelInvoker` 并转发给 harness 的 `ModelGateway`；`MemoryEngineFactory.createPort` 负责组装。
+- `app` 的 `HarnessHolder` 用 `AndroidMemoryDao(context, "memengine.db")` + `MemoryEngineFactory.createPort(...)` + `MemoryEngineAdapter` 作为生产记忆链路。
+
 ## MemoryAdapter
 
 ```kotlin

@@ -1,0 +1,32 @@
+package com.botforge.harness.memory.engine
+
+import com.botforge.harness.core.ModelGateway
+import com.botforge.memory.EngineConfig
+import com.botforge.memory.MemoryDao
+import com.botforge.memory.MemoryEngine
+import com.botforge.memory.MemoryEngines
+import com.botforge.memory.ModelInvoker
+
+object MemoryEngineFactory {
+
+    fun createPort(
+        dao: MemoryDao,
+        modelId: String = MemoryEnginePortBridge.DEFAULT_MODEL_ID,
+        modelContextWindow: Int = MemoryEnginePortBridge.DEFAULT_CONTEXT_WINDOW,
+        gateway: ModelGateway? = null,
+        allowGlobalMemoryWrite: Boolean = false,
+    ): MemoryEnginePortBridge {
+        val invoker: ModelInvoker? = gateway?.let { GatewayModelInvoker(it) }
+        val engine: MemoryEngine = MemoryEngines.create(
+            dao = dao,
+            config = EngineConfig(modelContextWindow = modelContextWindow, modelId = modelId),
+            invoker = invoker,
+            allowGlobalMemoryWrite = allowGlobalMemoryWrite,
+        )
+        return MemoryEnginePortBridge(
+            engine = engine,
+            defaultModelId = modelId,
+            defaultContextWindow = modelContextWindow,
+        )
+    }
+}
