@@ -235,6 +235,7 @@ class MemoryEnginePortBridge(
             blocks = blocks.map { it.toHarness() },
             status = status.toHarnessStatus(),
             inputTokens = estimatedRequestTokens,
+            injectedMemoryIds = injectedMemoryIds,
         )
 
     private fun EngineContextBlock.toHarness(): MemoryContextBlock =

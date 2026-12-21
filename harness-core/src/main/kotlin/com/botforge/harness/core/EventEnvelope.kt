@@ -1,5 +1,6 @@
 package com.botforge.harness.core
 
+import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
@@ -73,6 +74,15 @@ private fun describe(event: AgentEvent): Pair<String, JsonElement> = when (event
         put("toolName", JsonPrimitive(event.toolName))
         put("outcome", JsonPrimitive(approvalOutcomeName(event.outcome)))
         put("approved", JsonPrimitive(event.outcome.isApproved))
+    }
+    is AgentEvent.MemoryInjected -> "memory.injected" to buildJsonObject {
+        put("runId", JsonPrimitive(event.runId))
+        put("memoryIds", JsonArray(event.memoryIds.map { JsonPrimitive(it) }))
+        put("tokenCount", JsonPrimitive(event.tokenCount))
+    }
+    is AgentEvent.StateChanged -> "run.state_changed" to buildJsonObject {
+        put("runId", JsonPrimitive(event.runId))
+        put("state", JsonPrimitive(event.state.name))
     }
     else -> "event.unknown" to buildJsonObject {
         put("event", JsonPrimitive(event.toString()))

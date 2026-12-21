@@ -52,6 +52,7 @@ data class MemoryContextResult(
     val blocks: List<MemoryContextBlock> = emptyList(),
     val status: MemoryContextStatus = MemoryContextStatus.OK,
     val inputTokens: Int = 0,
+    val injectedMemoryIds: List<String> = emptyList(),
 )
 
 enum class MemoryContextStatus { OK, TRIMMED, BUDGET_INSUFFICIENT }
@@ -94,6 +95,7 @@ internal fun MemoryContextResult.toContextResult(): ContextResult =
         blocks = blocks.map { ContextBlock(it.kind, it.text, it.tokens) },
         status = status.toContextStatus(),
         inputTokens = inputTokens,
+        injectedMemoryIds = injectedMemoryIds,
     )
 
 internal fun MemoryContextStatus.toContextStatus(): ContextStatus = when (this) {

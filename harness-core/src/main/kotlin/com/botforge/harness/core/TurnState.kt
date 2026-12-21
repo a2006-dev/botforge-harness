@@ -1,0 +1,3 @@
+package com.botforge.harness.core
+
+enum class TurnState { IDLE, PLANNING, THINKING, TOOL_CALLING, AWAITING_APPROVAL, STREAMING, COMPLETED, FAILED, CANCELLED }

@@ -5,6 +5,7 @@ import com.botforge.harness.core.AgentEventSink
 import com.botforge.harness.core.ApprovalPolicy
 import com.botforge.harness.core.ApprovalStore
 import com.botforge.harness.core.DefaultSystemPromptBuilder
+import com.botforge.harness.core.EventJournal
 import com.botforge.harness.core.MemoryAdapter
 import com.botforge.harness.core.ModelGateway
 import com.botforge.harness.core.ModelProvider
@@ -147,6 +148,7 @@ object HarnessAssembly {
     const val SKILLS_DIR_NAME: String = "skills"
     const val PLUGIN_DATA_DIR_NAME: String = "plugin-data"
     const val ATTACHMENTS_DIR_NAME: String = "attachments"
+    const val TRACE_DIR_NAME: String = "traces"
     const val CLAUDE_MODEL_PREFIX: String = "claude"
 
     fun build(config: HarnessConfig): AssembledHarness {
@@ -182,6 +184,8 @@ object HarnessAssembly {
 
         val shellFactory = config.shellExecutorFactory ?: ShellExecutors.jvmDefault(config.toolTimeoutMs)
         val shellGateway = ShellGateway(shellFactory, config.shellTier)
+        val eventJournal = EventJournal()
+        val traceSink = JsonlTraceStore(config.baseDir.resolve(TRACE_DIR_NAME).resolve("runs.jsonl"))
 
         val createRuntime: () -> DefaultAgentRuntime = {
             HarnessRuntime.create(
@@ -210,6 +214,8 @@ object HarnessAssembly {
                 modelTimeoutMs = config.modelTimeoutMs,
                 modelContextWindow = config.modelContextWindow,
                 toolFilter = { tools -> shellGateway.filterTools(tools) },
+                eventJournal = eventJournal,
+                traceSink = traceSink,
             )
         }
 

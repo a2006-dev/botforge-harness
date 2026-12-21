@@ -9,6 +9,8 @@ import com.botforge.harness.core.ChatMessage
 import com.botforge.harness.core.ContextRequest
 import com.botforge.harness.core.ContextResult
 import com.botforge.harness.core.DEFAULT_MAX_RESULT_CHARS
+import com.botforge.harness.core.EventJournal
+import com.botforge.harness.core.HarnessEventEnvelope
 import com.botforge.harness.core.MemoryAdapter
 import com.botforge.harness.core.ModelGateway
 import com.botforge.harness.core.ModelRequest
@@ -42,9 +44,12 @@ import com.botforge.harness.core.ToolRegistry
 import com.botforge.harness.core.ToolResult
 import com.botforge.harness.core.ToolResultPruner
 import com.botforge.harness.core.ToolSpec
+import com.botforge.harness.core.TurnState
 import com.botforge.harness.core.Usage
 import com.botforge.harness.core.UserIdentity
+import com.botforge.harness.core.canonicalArgsHash
 import com.botforge.harness.core.contentOrNull
+import com.botforge.harness.core.idempotencyKey
 import com.botforge.harness.core.isTerminal
 import com.botforge.harness.core.rejectReason
 import kotlinx.coroutines.CancellationException
@@ -109,6 +114,7 @@ class DefaultAgentRuntime(
     private val toolFilter: (List<ToolSpec>) -> List<ToolSpec> = { it },
     private val maxWallTimeMs: Long = DEFAULT_MAX_WALL_TIME_MS,
     private val traceSink: RunTraceSink? = null,
+    private val eventJournal: EventJournal? = null,
 ) : AgentRuntime {
 
     private val runs = ConcurrentHashMap<String, RunState>()
@@ -157,7 +163,8 @@ class DefaultAgentRuntime(
                     }
                 )
                 trace.finish(outcome)
-                events.emit(AgentEvent.RunFinished(request.runId, outcome))
+                transition(events, request, terminalStateOf(outcome))
+                publish(events, request, AgentEvent.RunFinished(request.runId, outcome))
                 deferred.complete(outcome)
                 runs.remove(request.runId, state)
                 queue?.release(request.session, request.runId)
@@ -174,7 +181,9 @@ class DefaultAgentRuntime(
                     cause is CancellationException -> RunResult.Cancelled(cause.message ?: CANCELLED_REASON)
                     else -> RunResult.Failed(cause)
                 }
-                events.tryEmit(AgentEvent.RunFinished(request.runId, outcome))
+                val finishedEvent = AgentEvent.RunFinished(request.runId, outcome)
+                eventJournal?.record(sessionIdOf(request.session), request.runId, finishedEvent)
+                events.tryEmit(finishedEvent)
                 deferred.complete(outcome)
                 runs.remove(request.runId, state)
             }
@@ -202,7 +211,8 @@ class DefaultAgentRuntime(
         val session = request.session
         val caller = request.input.sender
         val runStartNanos = System.nanoTime()
-        events.emit(AgentEvent.RunStarted(runId, session))
+        publish(events, request, AgentEvent.RunStarted(runId, session))
+        transition(events, request, TurnState.PLANNING)
         recorder.start()
         val store = attachmentStore
         val userMessageText = if (request.input.attachments.isNotEmpty() && store != null) {
@@ -264,6 +274,14 @@ class DefaultAgentRuntime(
                     )
                 )
             }
+            val injectedIds = contextOutcome.result.injectedMemoryIds
+            if (injectedIds.isNotEmpty()) {
+                publish(
+                    events,
+                    request,
+                    AgentEvent.MemoryInjected(runId, injectedIds, contextOutcome.result.inputTokens),
+                )
+            }
             if (contextOutcome.rebuildSystemPrompt || contextManager.consumeRebuildRequired(session)) {
                 systemPrompt = systemPromptBuilder.build(
                     PromptContext(
@@ -279,11 +297,12 @@ class DefaultAgentRuntime(
             if (contextOutcome.result.compactionTriggered) {
                 val before = tokenMeter.snapshot(runId).totalTokens
                 val after = tokenMeter.measure(messages, tools).totalTokens
-                events.emit(AgentEvent.ContextCompacted(before, after))
+                publish(events, request, AgentEvent.ContextCompacted(before, after))
             }
             if (contextOutcome.remeasureTokens) {
                 lastMeasurement = tokenMeter.measure(messages, tools)
             }
+            transition(events, request, TurnState.THINKING)
             val textBuffer = StringBuilder()
             val toolCalls = mutableListOf<ToolCall>()
             val modelRequest = ModelRequest(
@@ -297,7 +316,7 @@ class DefaultAgentRuntime(
             val modelStartNanos = System.nanoTime()
             val streamFailed = try {
                 try {
-                    collectModelStream(modelRequest, events, runId, textBuffer, toolCalls)
+                    collectModelStream(modelRequest, request, events, textBuffer, toolCalls)
                     false
                 } catch (timeout: TimeoutCancellationException) {
                     currentCoroutineContext().ensureActive()
@@ -332,11 +351,12 @@ class DefaultAgentRuntime(
             lastText = text
             if (toolCalls.isEmpty()) {
                 recorder.turn(turn, text)
-                events.emit(AgentEvent.MessageProduced(runId, text))
+                publish(events, request, AgentEvent.MessageProduced(runId, text))
                 launchMemoryExtraction(session)
                 return RunResult.Completed(text, tokenMeasurement = lastMeasurement ?: tokenMeter.snapshot(runId))
             }
             recorder.pending(turn, text, toolCalls)
+            if (toolCalls.isNotEmpty()) transition(events, request, TurnState.TOOL_CALLING)
             for (call in toolCalls) {
                 val key = call.callId
                 val previous = executedCalls[key]
@@ -364,6 +384,8 @@ class DefaultAgentRuntime(
                         DEFAULT_MAX_RESULT_CHARS,
                     )
                 } else {
+                    val argsHash = canonicalArgsHash(call.name, call.arguments)
+                    val idemKey = idempotencyKey(runId, turn, call.name, argsHash)
                     val executor = toolRegistry.get(call.name)?.takeIf { call.name in exposedToolNames }
                     val validation = executor?.validate(call)
                     if (validation != null && !validation.isOk) {
@@ -380,20 +402,30 @@ class DefaultAgentRuntime(
                             executor?.maxResultChars ?: DEFAULT_MAX_RESULT_CHARS,
                         )
                     } else {
-                        recordLedger(runId, call, ToolLedgerState.EXECUTING, null)
-                        val toolStartNanos = System.nanoTime()
-                        val toolOutcome = runTool(call, request, events, recorder, exposedToolNames)
-                        trace.tool(elapsedMs(toolStartNanos))
-                        recordLedger(
-                            runId,
-                            call,
-                            ledgerStateOf(toolOutcome.result),
-                            toolOutcome.result.contentOrNull()?.take(LEDGER_SUMMARY_MAX_CHARS),
-                        )
-                        toolOutcome
+                        val cached = cachedLedgerResult(runId, idemKey)
+                        if (cached != null) {
+                            ToolOutcome(
+                                ToolResult.Success(call.callId, cached),
+                                executor?.maxResultChars ?: DEFAULT_MAX_RESULT_CHARS,
+                            )
+                        } else {
+                            recordLedger(runId, call, ToolLedgerState.EXECUTING, null, argsHash, idemKey)
+                            val toolStartNanos = System.nanoTime()
+                            val toolOutcome = runTool(call, request, events, recorder, exposedToolNames)
+                            trace.tool(elapsedMs(toolStartNanos))
+                            recordLedger(
+                                runId,
+                                call,
+                                ledgerStateOf(toolOutcome.result),
+                                toolOutcome.result.contentOrNull()?.take(LEDGER_SUMMARY_MAX_CHARS),
+                                argsHash,
+                                idemKey,
+                            )
+                            toolOutcome
+                        }
                     }
                 }
-                events.emit(AgentEvent.ToolFinished(runId, outcome.result))
+                publish(events, request, AgentEvent.ToolFinished(runId, outcome.result))
                 val rendered = renderResult(outcome.result, outcome.maxChars)
                 memoryAdapter.appendToolMessage(session, call.callId, rendered)
                 if (executed) executedCalls[key] = rendered
@@ -446,19 +478,25 @@ class DefaultAgentRuntime(
         ((System.nanoTime() - startNanos) / 1_000_000L).coerceAtLeast(0L)
 
     private suspend fun collectModelStream(
-        request: ModelRequest,
+        modelRequest: ModelRequest,
+        request: RunRequest,
         events: MutableSharedFlow<AgentEvent>,
-        runId: String,
         textBuffer: StringBuilder,
         toolCalls: MutableList<ToolCall>,
     ) {
+        val runId = request.runId
         val budget = modelTimeoutMs.takeIf { it > 0 } ?: DEFAULT_MODEL_TIMEOUT_MS
+        var streaming = false
         withTimeout(budget) {
-            modelGateway.complete(request).collect { event ->
+            modelGateway.complete(modelRequest).collect { event ->
                 when (event) {
                     is ModelStreamEvent.TextDelta -> {
+                        if (!streaming) {
+                            streaming = true
+                            transition(events, request, TurnState.STREAMING)
+                        }
                         textBuffer.append(event.text)
-                        events.emit(AgentEvent.ModelDelta(runId, event.text))
+                        publish(events, request, AgentEvent.ModelDelta(runId, event.text))
                     }
                     is ModelStreamEvent.ToolCallComplete -> toolCalls.add(event.call)
                     is ModelStreamEvent.Usage ->
@@ -480,7 +518,7 @@ class DefaultAgentRuntime(
         val runId = request.runId
         val session = request.session
         val caller = request.input.sender
-        events.emit(AgentEvent.ToolRequested(runId, call))
+        publish(events, request, AgentEvent.ToolRequested(runId, call))
         val executor = toolRegistry.get(call.name)?.takeIf { call.name in exposedToolNames }
             ?: return ToolOutcome(
                 ToolResult.Failure(call.callId, "unknown tool: ${call.name}"),
@@ -490,7 +528,7 @@ class DefaultAgentRuntime(
         val denial: String? = when (val decision = policyEngine.check(PolicyRequest(spec, call, caller, session))) {
             PolicyDecision.Allow -> null
             PolicyDecision.Deny -> "policy denied"
-            is PolicyDecision.Ask -> askApproval(decision.prompt, spec.name, session, runId, events, recorder)
+            is PolicyDecision.Ask -> askApproval(decision.prompt, spec.name, request, events, recorder)
         }
         if (denial != null) {
             return ToolOutcome(ToolResult.Denied(call.callId, denial), executor.maxResultChars)
@@ -504,6 +542,8 @@ class DefaultAgentRuntime(
         call: ToolCall,
         state: ToolLedgerState,
         summary: String?,
+        argsHash: String,
+        idemKey: String,
     ) {
         val ledger = toolLedger ?: return
         val entry = ToolLedgerEntry(
@@ -513,10 +553,23 @@ class DefaultAgentRuntime(
             state = state,
             updatedAt = clock(),
             resultSummary = summary,
+            argsHash = argsHash,
+            idempotencyKey = idemKey,
         )
         runCatching { ledger.record(entry) }.onFailure { error ->
             if (error is CancellationException) throw error
         }
+    }
+
+    private suspend fun cachedLedgerResult(runId: String, idemKey: String): String? {
+        val ledger = toolLedger ?: return null
+        return runCatching {
+            ledger.findByRun(runId).firstOrNull {
+                it.idempotencyKey == idemKey && it.state == ToolLedgerState.SUCCEEDED && it.resultSummary != null
+            }?.resultSummary
+        }.onFailure { error ->
+            if (error is CancellationException) throw error
+        }.getOrNull()
     }
 
     private fun ledgerStateOf(result: ToolResult): ToolLedgerState = when (result) {
@@ -529,22 +582,54 @@ class DefaultAgentRuntime(
     private suspend fun askApproval(
         prompt: String,
         toolName: String,
-        session: SessionKey,
-        runId: String,
+        request: RunRequest,
         events: MutableSharedFlow<AgentEvent>,
         recorder: RunRecorder,
     ): String? {
-        val approval = ApprovalRequest(idFactory(), session, prompt, toolName, runId)
+        val approval = ApprovalRequest(idFactory(), request.session, prompt, toolName, request.runId)
         recorder.state(CoreRunState.AWAITING_APPROVAL)
-        events.emit(AgentEvent.ApprovalAsked(approval.id, toolName))
+        transition(events, request, TurnState.AWAITING_APPROVAL)
+        publish(events, request, AgentEvent.ApprovalAsked(approval.id, toolName))
         return try {
             val outcome = approvalService.requestApproval(approval, approvalTimeoutMs)
-            events.emit(AgentEvent.ApprovalDecided(approval.id, toolName, outcome))
+            publish(events, request, AgentEvent.ApprovalDecided(approval.id, toolName, outcome))
             if (outcome.isApproved) null else outcome.rejectReason()
         } finally {
-            withContext(NonCancellable) { recorder.state(CoreRunState.RUNNING) }
+            withContext(NonCancellable) {
+                recorder.state(CoreRunState.RUNNING)
+                transition(events, request, TurnState.TOOL_CALLING)
+            }
         }
     }
+
+    private suspend fun publish(
+        events: MutableSharedFlow<AgentEvent>,
+        request: RunRequest,
+        event: AgentEvent,
+    ) {
+        eventJournal?.record(sessionIdOf(request.session), request.runId, event)
+        events.emit(event)
+    }
+
+    private suspend fun transition(
+        events: MutableSharedFlow<AgentEvent>,
+        request: RunRequest,
+        state: TurnState,
+    ) {
+        publish(events, request, AgentEvent.StateChanged(request.runId, state))
+    }
+
+    private fun terminalStateOf(outcome: RunResult): TurnState = when (outcome) {
+        is RunResult.Completed -> TurnState.COMPLETED
+        is RunResult.Failed -> TurnState.FAILED
+        is RunResult.Cancelled -> TurnState.CANCELLED
+        is RunResult.RequiresApproval -> TurnState.AWAITING_APPROVAL
+    }
+
+    fun replayEvents(sessionId: String, afterSeq: Long): List<HarnessEventEnvelope> =
+        eventJournal?.replay(sessionId, afterSeq).orEmpty()
+
+    fun lastEventSeq(sessionId: String): Long = eventJournal?.lastSeq(sessionId) ?: 0L
 
     private suspend fun executeTool(
         executor: ToolExecutor,
@@ -743,6 +828,9 @@ class DefaultAgentRuntime(
     }
 
     companion object {
+        fun sessionIdOf(session: SessionKey): String =
+            session.platform + ":" + session.botAccountId + ":" + session.chatType.name + ":" + session.chatId
+
         const val DEFAULT_MODEL_ID: String = "default"
         const val DEFAULT_MAX_TURNS: Int = 32
         const val DEFAULT_TOOL_TIMEOUT_MS: Long = 30_000

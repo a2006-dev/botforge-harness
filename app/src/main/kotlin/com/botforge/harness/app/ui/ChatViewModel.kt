@@ -276,6 +276,10 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
             }
             is AgentEvent.ApprovalAsked -> onApprovalAsked(runId, sessionId, event.approvalId, event.toolName)
             is AgentEvent.ApprovalDecided -> onMain { store.removeApproval(event.approvalId) }
+            is AgentEvent.MemoryInjected -> if (event.memoryIds.isNotEmpty()) onMain {
+                store.updateMessage(messageId) { it.copy(memoryInjectedIds = event.memoryIds) }
+            }
+            is AgentEvent.StateChanged -> Unit
         }
     }
 

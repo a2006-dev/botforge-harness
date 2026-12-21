@@ -40,6 +40,8 @@ sealed interface AgentEvent {
     data class ContextCompacted(val before: Int, val after: Int) : AgentEvent
     data class ApprovalAsked(val approvalId: String, val toolName: String) : AgentEvent
     data class ApprovalDecided(val approvalId: String, val toolName: String, val outcome: ApprovalResult) : AgentEvent
+    data class StateChanged(val runId: String, val state: TurnState) : AgentEvent
+    data class MemoryInjected(val runId: String, val memoryIds: List<String>, val tokenCount: Int = 0) : AgentEvent
 }
 
 fun interface AgentEventSink {

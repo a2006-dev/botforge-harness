@@ -5,6 +5,7 @@ import com.botforge.harness.core.AgentEventSink
 import com.botforge.harness.core.ApprovalService
 import com.botforge.harness.core.ApprovalStore
 import com.botforge.harness.core.DefaultSystemPromptBuilder
+import com.botforge.harness.core.EventJournal
 import com.botforge.harness.core.MemoryAdapter
 import com.botforge.harness.core.ModelGateway
 import com.botforge.harness.core.PolicyEngine
@@ -48,6 +49,8 @@ object HarnessRuntime {
         modelTimeoutMs: Long = DefaultAgentRuntime.DEFAULT_MODEL_TIMEOUT_MS,
         modelContextWindow: Int = DefaultAgentRuntime.DEFAULT_MODEL_WINDOW,
         toolFilter: (List<ToolSpec>) -> List<ToolSpec> = { it },
+        eventJournal: EventJournal? = null,
+        traceSink: RunTraceSink? = null,
     ): DefaultAgentRuntime = DefaultAgentRuntime(
         modelGateway = modelGateway,
         toolRegistry = toolRegistry,
@@ -76,6 +79,8 @@ object HarnessRuntime {
         modelTimeoutMs = modelTimeoutMs,
         modelContextWindow = modelContextWindow,
         toolFilter = toolFilter,
+        eventJournal = eventJournal,
+        traceSink = traceSink,
     )
 
     fun scheduler(
