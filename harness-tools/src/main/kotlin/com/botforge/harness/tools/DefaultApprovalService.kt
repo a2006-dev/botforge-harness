@@ -7,6 +7,7 @@ import com.botforge.harness.core.ApprovalResult
 import com.botforge.harness.core.ApprovalService
 import com.botforge.harness.core.ApprovalState
 import com.botforge.harness.core.ApprovalStore
+import com.botforge.harness.core.SessionApprovalGrants
 import com.botforge.harness.core.SessionKey
 import com.botforge.harness.core.rejectReason
 import kotlinx.coroutines.CancellationException
@@ -17,6 +18,7 @@ import java.util.concurrent.ConcurrentHashMap
 class DefaultApprovalService(
     private val defaultTimeoutMs: Long = DEFAULT_APPROVAL_TIMEOUT_MS,
     private val store: ApprovalStore? = null,
+    private val grants: SessionApprovalGrants = SessionApprovalGrants(),
 ) : ApprovalService {
 
     private val pending = ConcurrentHashMap<String, CompletableDeferred<ApprovalResult>>()
@@ -37,6 +39,7 @@ class DefaultApprovalService(
             persistCreate(approval)
             val outcome = withTimeoutOrNull(budget) { gate.await() } ?: ApprovalResult.Timeout
             persistDecision(approval.id, outcome)
+            recordGrant(approval, outcome)
             outcome
         } finally {
             pending.remove(approval.id, gate)
@@ -77,6 +80,13 @@ class DefaultApprovalService(
     fun complete(approvalId: String, result: ApprovalResult): Boolean {
         val gate = pending[approvalId] ?: return false
         return gate.complete(result)
+    }
+
+    fun allowOnce(approvalId: String): Boolean = complete(approvalId, ApprovalResult.AllowedOnce)
+
+    private fun recordGrant(approval: ApprovalRequest, outcome: ApprovalResult) {
+        if (outcome != ApprovalResult.AllowedOnce) return
+        grants.grant(approval.session, approval.toolName)
     }
 
     fun cancel(approvalId: String): Boolean = complete(approvalId, ApprovalResult.Cancelled)

@@ -9,6 +9,8 @@ data class ToolLedgerEntry(
     val state: ToolLedgerState,
     val updatedAt: Long,
     val resultSummary: String? = null,
+    val argsHash: String = "",
+    val idempotencyKey: String = "",
 )
 
 interface ToolExecutionLedger {

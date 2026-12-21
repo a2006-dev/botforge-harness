@@ -16,6 +16,7 @@ data class ContextResult(
     val blocks: List<ContextBlock> = emptyList(),
     val status: ContextStatus = ContextStatus.OK,
     val inputTokens: Int = 0,
+    val injectedMemoryIds: List<String> = emptyList(),
 )
 
 data class ContextRequest(

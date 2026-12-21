@@ -6,6 +6,8 @@ enum class ToolEffect { READ, WRITE }
 
 enum class PrivilegeTier { NORMAL, SHIZUKU, ROOT }
 
+enum class RiskTier { READ_ONLY, REVERSIBLE_WRITE, DESTRUCTIVE_OR_EXTERNAL }
+
 enum class ApprovalMode { INHERIT, EVERYONE, ADMIN, OWNER }
 
 data class ToolSpec(
@@ -18,6 +20,7 @@ data class ToolSpec(
     val outputSchema: JsonSchema? = null,
     val concurrencySafe: Boolean = false,
     val timeoutMs: Long = 30_000,
+    val riskTier: RiskTier = RiskTier.READ_ONLY,
 )
 
 data class ToolContext(
