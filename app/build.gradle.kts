@@ -6,6 +6,7 @@ plugins {
 android {
     namespace = "com.botforge.harness.app"
     compileSdk = 37
+    compileSdkMinor = 1
 
     defaultConfig {
         applicationId = "com.botforge.harness.app"
