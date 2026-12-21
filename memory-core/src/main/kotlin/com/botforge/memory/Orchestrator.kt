@@ -120,7 +120,7 @@ class MemoryOrchestrator(
     private val allowGlobalMemoryWrite: Boolean = false,
     private val clock: () -> Long = { System.currentTimeMillis() },
     ioDispatcher: kotlinx.coroutines.CoroutineDispatcher = kotlinx.coroutines.Dispatchers.Default,
-    embeddingProvider: EmbeddingProvider? = null,
+    private val embeddingProvider: EmbeddingProvider? = null,
 ) : MemoryEngine {
     private val rawDao: MemoryDao = dao
     private val sdao = SuspendMemoryDao(dao, ioDispatcher)
@@ -194,12 +194,18 @@ class MemoryOrchestrator(
             withContext(ioDispatcherRef) {
                 rawDao.transaction { txDao ->
                     val tx = txDao
-                    val txManager = MemoryManager(tx, tokenizer)
+                    val txManager = MemoryManager(tx, tokenizer, embeddingProvider)
                     for ((idx, c) in candidates.withIndex()) {
                         try {
-                            val rec = txManager.ingest(
-                                session, c, decisions[idx], allowGlobalMemoryWrite, now,
-                            )
+                            val decision = decisions[idx]
+                            val rec = if (decision == ConflictDecision.NO_CONFLICT) {
+                                val deduped = kotlinx.coroutines.runBlocking {
+                                    txManager.ingestDeduped(session, c, now)
+                                }
+                                deduped ?: txManager.ingest(session, c, decision, allowGlobalMemoryWrite, now)
+                            } else {
+                                txManager.ingest(session, c, decision, allowGlobalMemoryWrite, now)
+                            }
                             if (rec != null) written += rec
                         } catch (e: kotlinx.coroutines.CancellationException) {
                             throw e
