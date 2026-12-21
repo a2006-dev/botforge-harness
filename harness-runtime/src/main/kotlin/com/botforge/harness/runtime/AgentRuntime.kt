@@ -115,6 +115,9 @@ class DefaultAgentRuntime(
     private val maxWallTimeMs: Long = DEFAULT_MAX_WALL_TIME_MS,
     private val traceSink: RunTraceSink? = null,
     private val eventJournal: EventJournal? = null,
+    private val maxInputTokensPerRun: Int = 0,
+    private val maxOutputTokensPerRun: Int = 0,
+    private val maxCostUsdPerRun: Double = 0.0,
 ) : AgentRuntime {
 
     private val runs = ConcurrentHashMap<String, RunState>()
@@ -246,6 +249,14 @@ class DefaultAgentRuntime(
             if (maxWallTimeMs > 0 && elapsedMs(runStartNanos) > maxWallTimeMs) {
                 return RunResult.Failed(IllegalStateException(WALL_TIME_EXCEEDED_REASON))
             }
+            val snapshot = tokenMeter.snapshot(runId)
+            if (maxOutputTokensPerRun > 0 && snapshot.outputTokens > maxOutputTokensPerRun) {
+                return RunResult.Failed(IllegalStateException(OUTPUT_TOKEN_BUDGET_EXCEEDED_REASON))
+            }
+            val estimatedCost = estimateRunCostUsd(snapshot.inputTokens, snapshot.outputTokens)
+            if (maxCostUsdPerRun > 0.0 && estimatedCost > maxCostUsdPerRun) {
+                return RunResult.Failed(IllegalStateException(COST_BUDGET_EXCEEDED_REASON))
+            }
             var systemPrompt = request.systemPrompt ?: systemPromptBuilder.build(
                 PromptContext(
                     session = session,
@@ -301,6 +312,12 @@ class DefaultAgentRuntime(
             }
             if (contextOutcome.remeasureTokens) {
                 lastMeasurement = tokenMeter.measure(messages, tools)
+            }
+            if (maxInputTokensPerRun > 0) {
+                val measurement = lastMeasurement ?: tokenMeter.measure(messages, tools)
+                if (measurement.inputTokens > maxInputTokensPerRun) {
+                    return RunResult.Failed(IllegalStateException(INPUT_TOKEN_BUDGET_EXCEEDED_REASON))
+                }
             }
             transition(events, request, TurnState.THINKING)
             val textBuffer = StringBuilder()
@@ -476,6 +493,10 @@ class DefaultAgentRuntime(
 
     private fun elapsedMs(startNanos: Long): Long =
         ((System.nanoTime() - startNanos) / 1_000_000L).coerceAtLeast(0L)
+
+    private fun estimateRunCostUsd(inputTokens: Int, outputTokens: Int): Double =
+        inputTokens.toDouble() / 1_000_000.0 * TRACE_INPUT_USD_PER_MILLION +
+            outputTokens.toDouble() / 1_000_000.0 * TRACE_OUTPUT_USD_PER_MILLION
 
     private suspend fun collectModelStream(
         modelRequest: ModelRequest,
@@ -854,6 +875,9 @@ class DefaultAgentRuntime(
         const val SPILL_PREVIEW_CHARS: Int = 2_048
         const val MAX_IDENTICAL_CALL_REPEATS: Int = 3
         const val LOOP_DETECTED_REASON: String = "loop detected"
+        const val INPUT_TOKEN_BUDGET_EXCEEDED_REASON: String = "input token budget exceeded"
+        const val OUTPUT_TOKEN_BUDGET_EXCEEDED_REASON: String = "output token budget exceeded"
+        const val COST_BUDGET_EXCEEDED_REASON: String = "cost budget exceeded"
         const val DEFAULT_MAX_WALL_TIME_MS: Long = 600_000L
         const val WALL_TIME_EXCEEDED_REASON: String = "wall time budget exceeded"
         const val TRACE_STATUS_COMPLETED: String = "completed"

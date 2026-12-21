@@ -83,6 +83,9 @@ data class HarnessConfig(
     val attachmentStore: AttachmentStore? = null,
     val modelTimeoutMs: Long = DefaultAgentRuntime.DEFAULT_MODEL_TIMEOUT_MS,
     val modelContextWindow: Int = DefaultAgentRuntime.DEFAULT_MODEL_WINDOW,
+    val maxInputTokensPerRun: Int = 0,
+    val maxOutputTokensPerRun: Int = 0,
+    val maxCostUsdPerRun: Double = 0.0,
 )
 
 class AssembledHarness(
@@ -216,6 +219,9 @@ object HarnessAssembly {
                 toolFilter = { tools -> shellGateway.filterTools(tools) },
                 eventJournal = eventJournal,
                 traceSink = traceSink,
+                maxInputTokensPerRun = config.maxInputTokensPerRun,
+                maxOutputTokensPerRun = config.maxOutputTokensPerRun,
+                maxCostUsdPerRun = config.maxCostUsdPerRun,
             )
         }
 

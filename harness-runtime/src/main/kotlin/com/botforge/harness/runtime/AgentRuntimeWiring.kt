@@ -51,6 +51,9 @@ object HarnessRuntime {
         toolFilter: (List<ToolSpec>) -> List<ToolSpec> = { it },
         eventJournal: EventJournal? = null,
         traceSink: RunTraceSink? = null,
+        maxInputTokensPerRun: Int = 0,
+        maxOutputTokensPerRun: Int = 0,
+        maxCostUsdPerRun: Double = 0.0,
     ): DefaultAgentRuntime = DefaultAgentRuntime(
         modelGateway = modelGateway,
         toolRegistry = toolRegistry,
@@ -81,6 +84,9 @@ object HarnessRuntime {
         toolFilter = toolFilter,
         eventJournal = eventJournal,
         traceSink = traceSink,
+        maxInputTokensPerRun = maxInputTokensPerRun,
+        maxOutputTokensPerRun = maxOutputTokensPerRun,
+        maxCostUsdPerRun = maxCostUsdPerRun,
     )
 
     fun scheduler(
