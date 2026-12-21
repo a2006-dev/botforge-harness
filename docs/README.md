@@ -23,6 +23,7 @@
 | [14-plugin-ecosystem.md](14-plugin-ecosystem.md) | 插件生态（市场、分发、安装） |
 | [15-subagents.md](15-subagents.md) | 子代理（模型自开、后台跑、不挡对话） |
 | [16-pipelines.md](16-pipelines.md) | 管线与兜底：系统提示词组装、token 计量、剪枝/spill、审批词汇、附件、排队、即时纠正 |
+| [17-blueprint-audit.md](17-blueprint-audit.md) | Blueprint 对照审计：记忆引擎不变量与 Harness 加固现状、缺失项失败测试草案 |
 | [decisions.md](decisions.md) | 关键决策与备选方案（含取舍理由） |
 | [research-refs.md](research-refs.md) | 调研来源、许可证、可复用 vs 仅借鉴 |
 
