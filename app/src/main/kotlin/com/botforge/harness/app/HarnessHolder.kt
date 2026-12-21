@@ -19,6 +19,8 @@ import com.botforge.harness.model.DefaultModelProviderFactory
 import com.botforge.harness.runtime.AssembledHarness
 import com.botforge.harness.runtime.DefaultAgentRuntime
 import com.botforge.harness.runtime.DefaultScheduler
+import com.botforge.harness.runtime.EventStreamServer
+import com.botforge.harness.runtime.EventStreamService
 import com.botforge.harness.runtime.HarnessAssembly
 import com.botforge.harness.runtime.HarnessConfig
 import com.botforge.harness.tools.shell.AppShellExecutor
@@ -51,6 +53,17 @@ class HarnessHolder(context: Context) {
     private val memoryDaoDelegate: Lazy<AndroidMemoryDao> = lazy(LazyThreadSafetyMode.SYNCHRONIZED) {
         AndroidMemoryDao(appContext, MEMORY_DB_NAME)
     }
+
+    private val eventStreamScope: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+
+    private val eventStreamServerDelegate: Lazy<EventStreamServer> =
+        lazy(LazyThreadSafetyMode.SYNCHRONIZED) {
+            EventStreamServer(
+                service = EventStreamService(runtime),
+                bindAddress = EVENT_STREAM_BIND_ADDRESS,
+                port = EVENT_STREAM_PORT,
+            )
+        }
 
     val settings: HarnessSettings = HarnessSettings(appContext)
 
@@ -140,6 +153,35 @@ class HarnessHolder(context: Context) {
             memoryDaoDelegate.value
         }.getOrNull()
 
+    private val eventStreamServer: EventStreamServer?
+        get() {
+            if (!assembledDelegate.isInitialized()) return null
+            return eventStreamServerDelegate.value
+        }
+
+    val eventStreamPort: Int
+        get() = eventStreamServer?.boundPort ?: 0
+
+    fun eventStreamEndpoint(sessionId: String, afterSeq: Long): String? {
+        val server = eventStreamServer ?: return null
+        if (server.boundPort <= 0) return null
+        return server.endpointFor(sessionId, afterSeq)
+    }
+
+    fun startEventStream() {
+        val server = eventStreamServer ?: return
+        if (server.boundPort > 0) return
+        eventStreamScope.launch {
+            try {
+                server.start()
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (error: Throwable) {
+                return@launch
+            }
+        }
+    }
+
     val availableShellTiers: Set<PrivilegeTier>
         get() = assembledDelegate.value.shellGateway.availableTiers()
 
@@ -164,6 +206,15 @@ class HarnessHolder(context: Context) {
     }
 
     fun close() {
+        eventStreamScope.cancel()
+        if (eventStreamServerDelegate.isInitialized()) {
+            val server = eventStreamServerDelegate.value
+            if (server.boundPort > 0) {
+                CoroutineScope(SupervisorJob() + Dispatchers.IO).launch {
+                    runCatching { server.stop() }
+                }
+            }
+        }
         recoveryScope.cancel()
         if (assembledDelegate.isInitialized()) {
             assembledDelegate.value.close()
@@ -177,6 +228,8 @@ class HarnessHolder(context: Context) {
     private companion object {
         const val PLUGINS_DIR_NAME = "plugins"
         const val MEMORY_DB_NAME = "memengine.db"
+        const val EVENT_STREAM_BIND_ADDRESS = "127.0.0.1"
+        const val EVENT_STREAM_PORT = 0
     }
 }
 

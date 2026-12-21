@@ -5,7 +5,9 @@ import com.botforge.harness.android.service.HarnessForegroundService
 class HarnessService : HarnessForegroundService() {
 
     override fun onServiceStarted() {
-        (application as HarnessApplication).harness.recover()
+        val harness = (application as HarnessApplication).harness
+        harness.recover()
+        harness.startEventStream()
     }
 
     override fun onServiceStopped() {
