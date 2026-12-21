@@ -17,12 +17,53 @@ class ToolLedgerSqlite(
     private val clock: () -> Long = { System.currentTimeMillis() },
 ) : SQLiteOpenHelper(context.applicationContext, name, null, SCHEMA_VERSION), ToolExecutionLedger {
 
+    init {
+        try {
+            setWriteAheadLoggingEnabled(true)
+        } catch (_: Exception) {
+        }
+    }
+
+    override fun onConfigure(db: SQLiteDatabase) {
+        super.onConfigure(db)
+        applyBusyTimeout(db)
+    }
+
+    override fun onOpen(db: SQLiteDatabase) {
+        super.onOpen(db)
+        applyBusyTimeout(db)
+    }
+
+    private fun applyBusyTimeout(db: SQLiteDatabase) {
+        try {
+            db.rawQuery("PRAGMA busy_timeout = 5000", null).use { it.moveToFirst() }
+        } catch (_: Exception) {
+        }
+    }
+
     override fun onCreate(db: SQLiteDatabase) {
         createTable(db)
     }
 
     override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
+        if (!columnExists(db, TABLE_LEDGER, COL_ARGS_HASH)) {
+            db.execSQL("ALTER TABLE $TABLE_LEDGER ADD COLUMN $COL_ARGS_HASH TEXT NOT NULL DEFAULT ''")
+        }
+        if (!columnExists(db, TABLE_LEDGER, COL_IDEMPOTENCY_KEY)) {
+            db.execSQL("ALTER TABLE $TABLE_LEDGER ADD COLUMN $COL_IDEMPOTENCY_KEY TEXT NOT NULL DEFAULT ''")
+        }
         createTable(db)
+    }
+
+    private fun columnExists(db: SQLiteDatabase, table: String, column: String): Boolean {
+        var found = false
+        db.rawQuery("PRAGMA table_info($table)", null).use { cursor ->
+            val nameIndex = cursor.getColumnIndex("name")
+            while (cursor.moveToNext()) {
+                if (nameIndex >= 0 && cursor.getString(nameIndex) == column) found = true
+            }
+        }
+        return found
     }
 
     override fun onDowngrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
@@ -96,12 +137,17 @@ class ToolLedgerSqlite(
                 $COL_STATE TEXT NOT NULL,
                 $COL_UPDATED_AT INTEGER NOT NULL,
                 $COL_RESULT_SUMMARY TEXT,
+                $COL_ARGS_HASH TEXT NOT NULL DEFAULT '',
+                $COL_IDEMPOTENCY_KEY TEXT NOT NULL DEFAULT '',
                 PRIMARY KEY ($COL_RUN_ID, $COL_CALL_ID)
             )
             """.trimIndent(),
         )
         db.execSQL(
             "CREATE INDEX IF NOT EXISTS idx_ledger_state ON $TABLE_LEDGER ($COL_STATE)",
+        )
+        db.execSQL(
+            "CREATE INDEX IF NOT EXISTS idx_ledger_idempotency ON $TABLE_LEDGER ($COL_IDEMPOTENCY_KEY)",
         )
     }
 
@@ -112,6 +158,8 @@ class ToolLedgerSqlite(
         put(COL_STATE, entry.state.name)
         put(COL_UPDATED_AT, entry.updatedAt)
         put(COL_RESULT_SUMMARY, entry.resultSummary)
+        put(COL_ARGS_HASH, entry.argsHash)
+        put(COL_IDEMPOTENCY_KEY, entry.idempotencyKey)
     }
 
     private fun readEntry(cursor: Cursor): ToolLedgerEntry {
@@ -126,12 +174,14 @@ class ToolLedgerSqlite(
             state = ledgerState,
             updatedAt = cursor.getLong(cursor.getColumnIndexOrThrow(COL_UPDATED_AT)),
             resultSummary = if (cursor.isNull(summaryIndex)) null else cursor.getString(summaryIndex),
+            argsHash = cursor.getString(cursor.getColumnIndexOrThrow(COL_ARGS_HASH)),
+            idempotencyKey = cursor.getString(cursor.getColumnIndexOrThrow(COL_IDEMPOTENCY_KEY)),
         )
     }
 
     companion object {
         const val DATABASE_NAME = "tool_ledger.db"
-        const val SCHEMA_VERSION = 1
+        const val SCHEMA_VERSION = 2
 
         const val TABLE_LEDGER = "tool_ledger"
         const val COL_RUN_ID = "run_id"
@@ -140,6 +190,8 @@ class ToolLedgerSqlite(
         const val COL_STATE = "state"
         const val COL_UPDATED_AT = "updated_at"
         const val COL_RESULT_SUMMARY = "result_summary"
+        const val COL_ARGS_HASH = "args_hash"
+        const val COL_IDEMPOTENCY_KEY = "idempotency_key"
 
         private val COLUMNS = arrayOf(
             COL_RUN_ID,
@@ -148,6 +200,8 @@ class ToolLedgerSqlite(
             COL_STATE,
             COL_UPDATED_AT,
             COL_RESULT_SUMMARY,
+            COL_ARGS_HASH,
+            COL_IDEMPOTENCY_KEY,
         )
     }
 }

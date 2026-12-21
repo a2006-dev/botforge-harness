@@ -16,6 +16,30 @@ class ApprovalStoreSqlite(
     name: String = DATABASE_NAME,
 ) : SQLiteOpenHelper(context.applicationContext, name, null, SCHEMA_VERSION), ApprovalStore {
 
+    init {
+        try {
+            setWriteAheadLoggingEnabled(true)
+        } catch (_: Exception) {
+        }
+    }
+
+    override fun onConfigure(db: SQLiteDatabase) {
+        super.onConfigure(db)
+        applyBusyTimeout(db)
+    }
+
+    override fun onOpen(db: SQLiteDatabase) {
+        super.onOpen(db)
+        applyBusyTimeout(db)
+    }
+
+    private fun applyBusyTimeout(db: SQLiteDatabase) {
+        try {
+            db.rawQuery("PRAGMA busy_timeout = 5000", null).use { it.moveToFirst() }
+        } catch (_: Exception) {
+        }
+    }
+
     override fun onCreate(db: SQLiteDatabase) {
         db.execSQL(
             """
