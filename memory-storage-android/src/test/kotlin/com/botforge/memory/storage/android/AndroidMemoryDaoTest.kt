@@ -246,7 +246,7 @@ class AndroidMemoryDaoTest {
 
         var migrated: Pair<Int, Int>? = null
         val migratedDao = AndroidMemoryDao(context, dbName) { from, to -> migrated = from to to }
-        assertEquals(1 to 3, migrated)
+        assertEquals(1 to 4, migrated)
         val old = migratedDao.getMemory("old1")
         assertNotNull(old)
         assertTrue(old!!.dedupKey.isNotBlank())
