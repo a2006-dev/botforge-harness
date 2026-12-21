@@ -34,6 +34,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import java.io.File
+import java.util.Locale
 
 @Composable
 fun InspectorPane(
@@ -313,7 +315,20 @@ private fun ArtifactsTab() {
         MdParser.parse(message.text).filterIsInstance<MdBlock.Code>().map { message.id to it }
     }
     val attachments = store.attachments
-    if (codeBlocks.isEmpty() && attachments.isEmpty()) {
+    val spillArtifacts = messages
+        .flatMap { message -> message.toolCalls }
+        .mapNotNull { callId -> store.toolCallsById[callId] }
+        .mapNotNull { call ->
+            val path = parseSpillPath(call.output) ?: return@mapNotNull null
+            SpillArtifact(
+                path = path,
+                toolName = call.name,
+                status = call.status,
+                preview = spillPreview(call.output),
+            )
+        }
+        .distinctBy { it.path }
+    if (codeBlocks.isEmpty() && attachments.isEmpty() && spillArtifacts.isEmpty()) {
         EmptyState("No artifacts in this thread")
         return
     }
@@ -364,7 +379,97 @@ private fun ArtifactsTab() {
                 )
             }
         }
+        items(spillArtifacts.size) { index ->
+            val artifact = spillArtifacts[index]
+            val sizeBytes = File(artifact.path).let { if (it.exists()) it.length() else null }
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .background(colors.surfaceElevated, RoundedCornerShape(10.dp))
+                    .padding(10.dp),
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(
+                        text = artifact.toolName,
+                        color = colors.textPrimary,
+                        style = BotForgeType.metric.copy(fontWeight = FontWeight.SemiBold),
+                        modifier = Modifier.weight(1f),
+                    )
+                    Text(
+                        text = artifact.status.name.lowercase(),
+                        color = when (artifact.status) {
+                            ToolStatus.RUNNING -> colors.accent
+                            ToolStatus.SUCCESS -> colors.success
+                            ToolStatus.FAILURE -> colors.danger
+                            ToolStatus.DENIED -> colors.warning
+                        },
+                        style = BotForgeType.metric,
+                    )
+                }
+                Spacer(Modifier.height(2.dp))
+                Text(
+                    text = artifact.path,
+                    color = colors.textMuted,
+                    style = BotForgeType.monoSmall,
+                )
+                Spacer(Modifier.height(2.dp))
+                if (sizeBytes == null) {
+                    Text(
+                        text = "file missing",
+                        color = colors.danger,
+                        style = BotForgeType.timestamp,
+                    )
+                } else {
+                    Text(
+                        text = formatFileSize(sizeBytes),
+                        color = colors.textSecondary,
+                        style = BotForgeType.timestamp,
+                    )
+                }
+                if (artifact.preview.isNotBlank()) {
+                    Spacer(Modifier.height(6.dp))
+                    Text(
+                        text = truncateLines(artifact.preview, 3),
+                        color = colors.textPrimary,
+                        style = BotForgeType.mono,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState()),
+                    )
+                }
+            }
+        }
     }
+}
+
+private data class SpillArtifact(
+    val path: String,
+    val toolName: String,
+    val status: ToolStatus,
+    val preview: String,
+)
+
+private const val SPILL_MARKER = "[工具结果已落盘: "
+
+private fun parseSpillPath(output: String): String? {
+    val markerIndex = output.indexOf(SPILL_MARKER)
+    if (markerIndex < 0) return null
+    val pathStart = markerIndex + SPILL_MARKER.length
+    val pathEnd = output.indexOf(']', pathStart)
+    if (pathEnd < 0) return null
+    return output.substring(pathStart, pathEnd).trim().ifBlank { null }
+}
+
+private fun spillPreview(output: String): String {
+    val markerIndex = output.indexOf(SPILL_MARKER)
+    if (markerIndex < 0) return output
+    return output.substring(0, markerIndex).trimEnd()
+}
+
+private fun formatFileSize(bytes: Long): String = when {
+    bytes < 1024L -> "$bytes B"
+    bytes < 1024L * 1024L -> String.format(Locale.getDefault(), "%.1f KB", bytes / 1024.0)
+    else -> String.format(Locale.getDefault(), "%.1f MB", bytes / (1024.0 * 1024.0))
 }
 
 @Composable
