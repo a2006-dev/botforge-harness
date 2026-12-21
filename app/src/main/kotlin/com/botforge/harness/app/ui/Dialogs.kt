@@ -210,22 +210,31 @@ fun CommandPaletteDialog(onDismiss: () -> Unit) {
 fun SearchInChatDialog(sessionId: String, onDismiss: () -> Unit) {
     val store = LocalChatStore.current
     val colors = LocalBotForgeColors.current
-    var query by remember { mutableStateOf("") }
+    val query = store.searchQuery.value
     val messages = store.messageIds(sessionId)
         .mapNotNull { store.messagesById[it] }
         .filter { it.text.isNotBlank() && fuzzyMatch(it.text, query) }
         .takeLast(20)
     AlertDialog(
-        onDismissRequest = onDismiss,
+        onDismissRequest = {
+            store.searchQuery.value = ""
+            onDismiss()
+        },
         title = { Text("Search in chat", color = colors.textPrimary) },
         text = {
             Column {
                 OutlinedTextField(
                     value = query,
-                    onValueChange = { query = it },
+                    onValueChange = { store.searchQuery.value = it },
                     singleLine = true,
                     label = { Text("Query") },
                     modifier = Modifier.fillMaxWidth(),
+                )
+                Spacer(Modifier.height(8.dp))
+                Text(
+                    text = "${messages.size} matches",
+                    color = colors.textSecondary,
+                    style = BotForgeType.metric,
                 )
                 Spacer(Modifier.height(8.dp))
                 Column(modifier = Modifier.verticalScroll(rememberScrollState())) {
@@ -241,7 +250,10 @@ fun SearchInChatDialog(sessionId: String, onDismiss: () -> Unit) {
             }
         },
         confirmButton = {
-            TextButton(onClick = onDismiss) {
+            TextButton(onClick = {
+                store.searchQuery.value = ""
+                onDismiss()
+            }) {
                 Text("Close", color = colors.accent)
             }
         },

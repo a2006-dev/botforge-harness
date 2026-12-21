@@ -53,16 +53,17 @@ fun ChatThread(
     val scope = rememberCoroutineScope()
     var expandedKey by remember(sessionId) { mutableStateOf<String?>(null) }
     val density = LocalDensity.current
-    val thresholdPx = remember(density) { with(density) { 120.dp.toPx() } }
+    val jumpThresholdPx = remember(density) { with(density) { 160.dp.toPx() } }
     val streamingCount = messages.count { it.streaming }
     val nearBottom by remember {
         androidx.compose.runtime.derivedStateOf {
             val info = listState.layoutInfo
             val firstVisible = info.visibleItemsInfo.firstOrNull() ?: return@derivedStateOf true
             val distance = if (firstVisible.index == 0) firstVisible.offset else Int.MAX_VALUE / 2
-            distance <= thresholdPx
+            distance <= jumpThresholdPx
         }
     }
+    val showJumpFab = !nearBottom && messages.isNotEmpty()
     LaunchedEffect(messages.size, streamingCount, nearBottom) {
         if (nearBottom && messages.isNotEmpty()) {
             listState.scrollToItem(0)
@@ -153,7 +154,7 @@ fun ChatThread(
                 }
             }
             val fabScale by animateFloatAsState(
-                targetValue = if (nearBottom || messages.isEmpty()) 0f else 1f,
+                targetValue = if (showJumpFab) 1f else 0f,
                 animationSpec = Motion.fab(reduced),
                 label = "fabScale",
             )
