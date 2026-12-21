@@ -44,7 +44,6 @@ import com.botforge.harness.core.ToolResultPruner
 import com.botforge.harness.core.ToolSpec
 import com.botforge.harness.core.Usage
 import com.botforge.harness.core.UserIdentity
-import com.botforge.harness.core.canonicalJson
 import com.botforge.harness.core.contentOrNull
 import com.botforge.harness.core.isTerminal
 import com.botforge.harness.core.rejectReason
@@ -70,6 +69,11 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonNull
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
 import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
 
@@ -427,7 +431,16 @@ class DefaultAgentRuntime(
     }
 
     private fun callSignature(call: ToolCall): String =
-        call.name + "\u0000" + canonicalJson(call.arguments)
+        call.name + "\u0000" + canonicalArgs(call.arguments)
+
+    private fun canonicalArgs(element: JsonElement): String = when (element) {
+        is JsonObject -> element.keys.sorted().joinToString(prefix = "{", postfix = "}", separator = ",") { key ->
+            JsonPrimitive(key).toString() + ":" + canonicalArgs(element.getValue(key))
+        }
+        is JsonArray -> element.joinToString(prefix = "[", postfix = "]", separator = ",") { canonicalArgs(it) }
+        is JsonNull -> "null"
+        is JsonPrimitive -> element.toString()
+    }
 
     private fun elapsedMs(startNanos: Long): Long =
         ((System.nanoTime() - startNanos) / 1_000_000L).coerceAtLeast(0L)
