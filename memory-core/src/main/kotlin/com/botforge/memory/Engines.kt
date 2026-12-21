@@ -128,10 +128,19 @@ class MemoryManager(
 
         return when (effectiveDecision) {
             ConflictDecision.SUPERSEDE -> {
-                dao.updateMemory(existing.copy(status = MemoryStatus.SUPERSEDED, version = existing.version + 1, updatedAt = now))
+                val newId = newMemoryId()
+                dao.updateMemory(
+                    existing.copy(
+                        status = MemoryStatus.SUPERSEDED,
+                        supersededById = newId,
+                        validUntil = now,
+                        version = existing.version + 1,
+                        updatedAt = now,
+                    )
+                )
                 dao.insertMemory(
                     MemoryRecord(
-                        memoryId = newMemoryId(), scope = candidate.scope, scopeId = scopeId,
+                        memoryId = newId, scope = candidate.scope, scopeId = scopeId,
                         category = candidate.category, title = title, content = content, importance = importance,
                         confidence = confidence, sourceType = candidate.sourceType, sourceMessageIds = sourceIds,
                         status = MemoryStatus.ACTIVE, version = 1, supersedesId = existing.memoryId, conflictGroup = null,
@@ -210,6 +219,7 @@ class MemoryManager(
         val sessionId = query.session.stableId()
         val scoped = dao.memoriesInScope(sessionId, query.includeGlobal)
             .filter { it.status in query.statuses }
+            .filter { it.validUntil == null || it.validUntil > query.now }
             .filter { query.categories.isEmpty() || it.category in query.categories }
             .filter { query.fromTime == null || it.updatedAt >= query.fromTime }
             .filter { query.toTime == null || it.updatedAt <= query.toTime }
