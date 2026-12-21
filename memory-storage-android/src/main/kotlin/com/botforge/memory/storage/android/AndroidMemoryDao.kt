@@ -391,7 +391,7 @@ class AndroidMemoryDao(
     }
 
     override fun getMemory(memoryId: String): MemoryRecord? = locked {
-        db().rawQuery("SELECT * FROM memories WHERE memory_id=?", arrayOf(memoryId)).use { c ->
+        db().rawQuery("SELECT memory_id, scope, scope_id, session_id, category, title, content, importance, confidence, source_type, source_message_ids, status, version, supersedes_id, conflict_group, created_at, updated_at, dedup_key, valid_until, superseded_by_id FROM memories WHERE memory_id=?", arrayOf(memoryId)).use { c ->
             if (c.moveToFirst()) mapMemoryRecord(c) else null
         }
     }
@@ -400,7 +400,7 @@ class AndroidMemoryDao(
         if (dedupKey.isBlank()) return null
         return locked {
             db().rawQuery(
-                "SELECT * FROM memories WHERE dedup_key=? AND status IN ('ACTIVE','PENDING_CONFIRM','CONFLICT') ORDER BY updated_at DESC LIMIT 1",
+                "SELECT memory_id, scope, scope_id, session_id, category, title, content, importance, confidence, source_type, source_message_ids, status, version, supersedes_id, conflict_group, created_at, updated_at, dedup_key, valid_until, superseded_by_id FROM memories WHERE dedup_key=? AND status IN ('ACTIVE','PENDING_CONFIRM','CONFLICT') ORDER BY updated_at DESC LIMIT 1",
                 arrayOf(dedupKey),
             ).use { c -> if (c.moveToFirst()) mapMemoryRecord(c) else null }
         }
@@ -408,9 +408,9 @@ class AndroidMemoryDao(
 
     override fun memoriesInScope(sessionId: String, includeGlobal: Boolean): List<MemoryRecord> = locked {
         val sql = if (includeGlobal) {
-            "SELECT * FROM memories WHERE status != 'DELETED' AND ((scope='SESSION' AND scope_id=?) OR scope='GLOBAL') ORDER BY updated_at DESC"
+            "SELECT memory_id, scope, scope_id, session_id, category, title, content, importance, confidence, source_type, source_message_ids, status, version, supersedes_id, conflict_group, created_at, updated_at, dedup_key, valid_until, superseded_by_id FROM memories WHERE status != 'DELETED' AND ((scope='SESSION' AND scope_id=?) OR scope='GLOBAL') ORDER BY updated_at DESC"
         } else {
-            "SELECT * FROM memories WHERE status != 'DELETED' AND scope='SESSION' AND scope_id=? ORDER BY updated_at DESC"
+            "SELECT memory_id, scope, scope_id, session_id, category, title, content, importance, confidence, source_type, source_message_ids, status, version, supersedes_id, conflict_group, created_at, updated_at, dedup_key, valid_until, superseded_by_id FROM memories WHERE status != 'DELETED' AND scope='SESSION' AND scope_id=? ORDER BY updated_at DESC"
         }
         db().rawQuery(sql, arrayOf(sessionId)).use { c ->
             val out = ArrayList<MemoryRecord>()
