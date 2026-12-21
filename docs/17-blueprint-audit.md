@@ -95,13 +95,13 @@
 
 ## Remaining work
 
-按价值排序，只列上表中仍为 Partial 的缺口（Pass 项不再列）：
+按价值排序，只列仍存在的缺口（已完成项保留一行结论，便于回溯）：
 
-1. **接线 embedding provider**：给 `MemoryEngines.create`（`Orchestrator.kt:317-330`）与 `MemoryOrchestrator`（`Orchestrator.kt:128`）增加 `EmbeddingProvider` 参数并由 `MemoryEngineFactory.createPort` 注入。解锁 1.1 的 RRF 与 1.7 的回退分支——当前生产恒走 FTS 单路。
-2. **抽取写入改走语义去重**：`Orchestrator.kt:199` 的 `txManager.ingest(...)` 换成 `ingestDeduped(...)`，让 1.3 的 0.92 阈值真正生效（依赖第 1 项）。
-3. **重试队列后台消费**：`embedding_retry_queue` 目前只写不读，需要 drain 任务（可挂到 `app/.../RecoveryWorker.kt` 或独立 WorkManager 任务）并做失败重试上限，闭合 1.7。
-4. **2.10 收尾**：`EventStreamServer` 与 `EventStreamService` 已在 `harness-runtime` 落地，缺 `app` 侧接入 —— 在 `app/.../HarnessHolder.kt` 启动 server 并让 `ChatViewModel` 用 `after_seq` 续传（目前 UI 直连 runtime 事件流，续传能力只在测试中使用）。
-5. **1.2 补齐**：`Engines.kt:130-131` 的 ingest SUPERSEDE 分支回填 `supersededById`/`validUntil`；`retrieve()` 增加 `validUntil` 过期过滤。
-6. **2.2 生效化**：设置界面暴露 per-run `maxInputTokensPerRun`/`maxOutputTokensPerRun`/`maxCostUsdPerRun`，并在 `app/.../HarnessHolder.kt` 传入 `HarnessConfig`（当前默认 0 = 关闭）。
-7. **2.11 补字段**：`RunTraceEntry` 增加 `ttft_ms` 与 prompt 快照，满足 blueprint 的延迟分段与可回放要求。
-8. **1.6 真实 tokenizer**：为实际使用的模型注册 BPE 计数器（`TokenizerRegistry.registerForModel` 全仓无调用），并让 `TokenizerExactPackingTest` 断言打包上限而不仅是注册表解析。
+1. ~~**接线 embedding provider**~~ —— 已完成（`d463a82`）。`MemoryEngines.create` 与 `MemoryManager` 均带 `embeddingProvider` 参数，`MemoryEngineFactory.createPort` 注入本地 provider；`EmbeddingProviderWiringTest` 覆盖。1.1 的 RRF 与 1.7 回退分支在生产可达。
+2. ~~**抽取写入改走语义去重**~~ —— 已完成（`d2599ef`）。`Orchestrator` 抽取事务改为 `txManager.ingestDeduped(...) ?: txManager.ingest(...)`；`IngestDedupedWritePathTest` 断言近重复只留一条并合并 `sourceIds`。1.3 阈值生效。
+3. ~~**重试队列后台消费**~~ —— 已完成（`e5c4b46`）。`MemoryManager.retrieve` 在 provider 存在且队列非空时 `runBlocking { drainEmbeddingRetries() }`；`AndroidMemoryDao` 读 `embedding_retry_queue` 并重投 embedding；`EmbeddingRetryDrainTest` 覆盖。1.7 闭合。
+4. **2.10 客户端续传（剩余缺口，明确受限）**：`EventStreamServer`/`EventStreamService`/`SseFrameEncoder`/`parseResumeCursor` 均已在 `harness-runtime` 落地并有 `EventStreamServerTest`/`EventStreamTransportTest`；`app/.../HarnessHolder.kt` 已启动 server 并暴露 `eventStreamEndpoint(sessionId, afterSeq)`。**未完成部分**：`ChatViewModel` 仍直连 `runtime.observe(runId)`，没有走 SSE 帧。根因是仓库里只有 `AgentEvent.toEnvelope(...)` 这一单向编码（`harness-core/.../EventEnvelope.kt:21`），**没有 envelope → `AgentEvent` 的反向解码器**，而 UI 需要的是结构化的 `AgentEvent`（`ModelDelta`/`ToolRequested`/`ApprovalAsked`…）才能驱动气泡与审批卡。要闭合需先在 `harness-core` 补一个 `HarnessEventEnvelope.toAgentEvent()`（镜像 `describe()` 的 12 个分支，含 `RunResult`/`ToolResult`/`ApprovalOutcome` 的反序列化），再让 `ChatViewModel` 从 SSE 帧走同一 `onEvent(...)`。当前 UI 进程内消费与 server 端 journal 共用同一 `EventJournal`，因此外部客户端续传已可用，UI 侧续传收益仅限于进程外重连场景。
+5. ~~**1.2 补齐**~~ —— 已完成（`6796701`）。ingest 的 SUPERSEDE 分支回填 `supersededById`/`validUntil`，`retrieve()` 按 `validUntil` 过滤过期记录；`ValidityWindowTest` 覆盖。
+6. ~~**2.2 生效化**~~ —— 已完成（`b46c3e2`）。设置界面暴露 per-run `maxInputTokensPerRun`/`maxOutputTokensPerRun`/`maxCostUsdPerRun` 并透传 `HarnessConfig`。
+7. ~~**2.11 补字段**~~ —— 已完成（`a370a13`）。`RunTraceEntry` 增加 `ttftMs` 与 prompt 快照（`promptChars` + 截断快照），`TraceStoreTest` 断言非负与快照存在。
+8. **1.6 真实 tokenizer（明确受限）**：`TokenizerRegistry.registerForModel` 全仓仍无调用，也没有任何真实 BPE/tiktoken 词表或依赖。仓库离线、无新增依赖、无模型词表文件，无法在不引入外部数据的前提下实现真实 BPE 计数；`ConservativeTokenCounter`（CJK 逐字 + ASCII/4）是当前唯一可行口径。要闭合需引入 `tiktoken`/`jtokkit` 依赖或自带 `.tiktoken` 词表，属于依赖与体积决策，非本仓库可自行决定。`TokenizerExactPackingTest` 仍只断言注册表解析与保守计数口径，未断言打包上限。
