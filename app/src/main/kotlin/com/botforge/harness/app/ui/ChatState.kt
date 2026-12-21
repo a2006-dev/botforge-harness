@@ -159,11 +159,18 @@ class ChatStore {
         messagesBySession[message.sessionId] = current + message.id
         val session = sessionsById[message.sessionId]
         if (session != null) {
+            val bump = message.role == UiRole.ASSISTANT && message.sessionId != activeSessionId.value
             sessionsById[message.sessionId] = session.copy(
                 preview = messagePreview(message),
                 lastTimestamp = message.timestamp,
+                unread = if (bump) session.unread + 1 else session.unread,
             )
         }
+    }
+
+    fun clearUnread(sessionId: String) {
+        val session = sessionsById[sessionId] ?: return
+        if (session.unread > 0) sessionsById[sessionId] = session.copy(unread = 0)
     }
 
     fun updateMessage(id: String, transform: (UiMessage) -> UiMessage) {

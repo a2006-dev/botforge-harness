@@ -311,6 +311,10 @@ private fun ThreadRow(
             )
             Spacer(Modifier.height(4.dp))
             Row(verticalAlignment = Alignment.CenterVertically) {
+                if (session.unread > 0) {
+                    UnreadBadge(session)
+                    Spacer(Modifier.width(4.dp))
+                }
                 IconButton(onClick = onTogglePin, modifier = Modifier.size(20.dp)) {
                     Icon(
                         imageVector = Icons.Default.PushPin,
@@ -329,5 +333,29 @@ private fun ThreadRow(
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun UnreadBadge(session: UiSession) {
+    val colors = LocalBotForgeColors.current
+    if (session.muted) {
+        Box(
+            modifier = Modifier
+                .size(6.dp)
+                .background(colors.textMuted, CircleShape),
+        )
+        return
+    }
+    Box(
+        modifier = Modifier
+            .background(colors.accent, RoundedCornerShape(8.dp))
+            .padding(horizontal = 5.dp, vertical = 1.dp),
+    ) {
+        Text(
+            text = if (session.unread > 99) "99+" else session.unread.toString(),
+            color = colors.canvas,
+            style = BotForgeType.timestamp,
+        )
     }
 }

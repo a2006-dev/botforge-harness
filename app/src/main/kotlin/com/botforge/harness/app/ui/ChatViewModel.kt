@@ -132,6 +132,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
 
     fun selectSession(id: String) {
         store.activeSessionId.value = id
+        store.clearUnread(id)
         store.focusedToolCallId.value = null
         val session = store.sessionsById[id]?.session ?: return
         val empty = store.messageIds(id).isEmpty()
