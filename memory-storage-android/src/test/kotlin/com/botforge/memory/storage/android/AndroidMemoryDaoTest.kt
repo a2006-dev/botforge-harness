@@ -336,7 +336,7 @@ class AndroidMemoryDaoTest {
 
         var migrated: Pair<Int, Int>? = null
         val migratedDao = AndroidMemoryDao(context, dbName) { from, to -> migrated = from to to }
-        assertEquals(2 to 3, migrated)
+        assertEquals(2 to 4, migrated)
         val raw = context.openOrCreateDatabase(dbName, Context.MODE_PRIVATE, null)
         raw.rawQuery("SELECT memory_id, status, dedup_key FROM memories ORDER BY memory_id", null).use { c ->
             val status = HashMap<String, String>()

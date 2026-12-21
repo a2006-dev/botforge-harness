@@ -99,6 +99,8 @@ data class MemoryRecord(
     val dedupKey: String = "",
     val createdAt: Long,
     val updatedAt: Long,
+    val validUntil: Long? = null,
+    val supersededById: String? = null,
 )
 
 data class StructuredSummary(
@@ -243,6 +245,7 @@ data class ContextResult(
     val status: ContextStatus = ContextStatus.OK,
     val compactionApplied: Boolean = false,
     val budgetExceededByTokens: Int = 0,
+    val embeddingDegraded: Boolean = false,
 )
 
 enum class CompactionStatus { COMPACTED, SKIPPED, FAILED }
@@ -276,7 +279,7 @@ data class MemoryQuery(
     val statuses: Set<MemoryStatus> = setOf(MemoryStatus.ACTIVE),
 )
 
-data class ScoredMemory(val record: MemoryRecord, val relevance: Double, val importance: Double, val recency: Double, val confidence: Double, val score: Double)
+data class ScoredMemory(val record: MemoryRecord, val relevance: Double, val importance: Double, val recency: Double, val confidence: Double, val score: Double, val embeddingDegraded: Boolean = false)
 
 data class MemoryCandidate(
     val category: MemoryCategory,
@@ -298,6 +301,7 @@ data class ExtractionReport(
     val failedCandidates: Int,
     val watermark: Long,
     val error: String? = null,
+    val embeddingDegraded: Boolean = false,
 ) {
     val succeeded: Boolean get() = status == ExtractionStatus.EXTRACTED || status == ExtractionStatus.EMPTY
 }

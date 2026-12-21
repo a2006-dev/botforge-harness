@@ -48,6 +48,7 @@ class SuspendMemoryDao(
 class MemoryManager(
     private val dao: MemoryDao,
     private val tokenizer: TokenCounter = TokenizerRegistry.get(),
+    private val embeddingProvider: EmbeddingProvider? = null,
 ) {
 
     fun findConflictTarget(session: SessionKey, candidate: MemoryCandidate): MemoryRecord? {
@@ -214,25 +215,124 @@ class MemoryManager(
             .filter { query.toTime == null || it.updatedAt <= query.toTime }
             .filter { it.importance >= query.minImportance }
         if (scoped.isEmpty()) return emptyList()
-
-        val relevance = if (query.text.isBlank()) emptyMap()
-        else dao.ftsSearch(scoped.map { it.memoryId }, query.text)
-
-        val candidates = if (query.text.isBlank()) scoped else scoped.filter { (relevance[it.memoryId] ?: 0.0) > 0.0 }
-        if (candidates.isEmpty()) return emptyList()
-
+        val scopedIds = scoped.map { it.memoryId }
         val halfLifeMs = query.recencyHalfLifeDays.coerceAtLeast(0.001) * 86_400_000.0
-        val scored = candidates.map { m ->
-            val r = (relevance[m.memoryId] ?: 0.0).coerceIn(0.0, 1.0)
-            val i = m.importance.coerceIn(0.0, 1.0)
-            val ageMs = (query.now - m.updatedAt).coerceAtLeast(0).toDouble()
-            val t = exp(-ln(2.0) * ageMs / halfLifeMs).coerceIn(0.0, 1.0)
-            val c = m.confidence.coerceIn(0.0, 1.0)
-            ScoredMemory(m, r, i, t, c, 0.35 * r + 0.25 * i + 0.20 * t + 0.20 * c)
+
+        if (query.text.isBlank()) {
+            return scoped.map { m -> scoreMemory(m, 0.0, query, halfLifeMs, false) }
+                .sortedWith(compareByDescending<ScoredMemory> { it.score }.thenByDescending { it.record.updatedAt })
+                .take(query.limit.coerceAtLeast(1))
         }
-        return scored.sortedWith(compareByDescending<ScoredMemory> { it.score }.thenByDescending { it.record.updatedAt })
+
+        val relevance = dao.ftsSearch(scopedIds, query.text)
+        val provider = embeddingProvider
+        var providerFailed = false
+        val queryVector: FloatArray? = if (provider == null) null else {
+            val vec = try {
+                kotlinx.coroutines.runBlocking { provider.embed(query.text) }
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (_: Throwable) {
+                null
+            }
+            if (vec == null) {
+                providerFailed = true
+                for (id in scopedIds.take(20)) dao.enqueueEmbeddingRetry(id, "query_embedding_failed")
+            }
+            vec
+        }
+        val degraded = providerFailed
+
+        if (queryVector == null) {
+            val ftsCandidates = scoped.filter { (relevance[it.memoryId] ?: 0.0) > 0.0 }
+            if (ftsCandidates.isEmpty()) return emptyList()
+            return ftsCandidates.map { m -> scoreMemory(m, (relevance[m.memoryId] ?: 0.0).coerceIn(0.0, 1.0), query, halfLifeMs, degraded) }
+                .sortedWith(compareByDescending<ScoredMemory> { it.score }.thenByDescending { it.record.updatedAt })
+                .take(query.limit.coerceAtLeast(1))
+        }
+
+        val vectorHits = dao.vectorSearch(scopedIds, queryVector, scopedIds.size.coerceAtLeast(20))
+        val ftsRanked = relevance.entries
+            .filter { it.value > 0.0 }
+            .sortedWith(compareByDescending<Map.Entry<String, Double>> { it.value }.thenBy { it.key })
+            .map { it.key }
+        val vectorRanked = vectorHits.map { it.first }
+        val fused = RrfFusion.fuse(listOf(ftsRanked, vectorRanked))
+        val maxFused = fused.values.maxOrNull() ?: 0.0
+        val candidates = scoped.filter { it.memoryId in fused.keys }
+        if (candidates.isEmpty()) return emptyList()
+        return candidates.map { m ->
+            val raw = fused[m.memoryId] ?: 0.0
+            val r = if (maxFused > 0.0) (raw / maxFused).coerceIn(0.0, 1.0) else 0.0
+            scoreMemory(m, r, query, halfLifeMs, degraded)
+        }
+            .sortedWith(compareByDescending<ScoredMemory> { it.score }.thenByDescending { it.record.updatedAt })
             .take(query.limit.coerceAtLeast(1))
     }
+
+    private fun scoreMemory(
+        m: MemoryRecord,
+        relevance: Double,
+        query: MemoryQuery,
+        halfLifeMs: Double,
+        degraded: Boolean,
+    ): ScoredMemory {
+        val r = relevance.coerceIn(0.0, 1.0)
+        val i = m.importance.coerceIn(0.0, 1.0)
+        val ageMs = (query.now - m.updatedAt).coerceAtLeast(0).toDouble()
+        val t = exp(-ln(2.0) * ageMs / halfLifeMs).coerceIn(0.0, 1.0)
+        val c = m.confidence.coerceIn(0.0, 1.0)
+        return ScoredMemory(m, r, i, t, c, 0.35 * r + 0.25 * i + 0.20 * t + 0.20 * c, degraded)
+    }
+
+    suspend fun indexEmbedding(memoryId: String, content: String): Boolean {
+        val provider = embeddingProvider ?: return false
+        val vector = provider.embed(content) ?: return false
+        if (vector.isEmpty()) return false
+        dao.saveEmbedding(memoryId, vector)
+        return true
+    }
+
+    suspend fun deduplicateSemantically(session: SessionKey, candidate: MemoryCandidate): MemoryRecord? {
+        val provider = embeddingProvider ?: return null
+        val queryVector = provider.embed(candidate.content) ?: return null
+        if (queryVector.isEmpty()) return null
+        val live = dao.memoriesInScope(session.stableId(), includeGlobal = true)
+            .filter { it.status in LIVE_MEMORY_STATUSES }
+        for (record in live) {
+            val stored = dao.getEmbedding(record.memoryId) ?: continue
+            if (CosineSimilarity.of(queryVector, stored) >= SEMANTIC_DEDUP_THRESHOLD) return record
+        }
+        return null
+    }
+
+    suspend fun ingestDeduped(
+        session: SessionKey,
+        candidate: MemoryCandidate,
+        now: Long = System.currentTimeMillis(),
+    ): MemoryRecord? {
+        val hit = deduplicateSemantically(session, candidate) ?: return null
+        val confidence = maxOf(hit.confidence, candidate.confidence ?: candidate.sourceType.baseConfidence)
+            .coerceIn(0.0, 1.0)
+        val importance = maxOf(hit.importance, candidate.importance.coerceIn(0.0, 1.0))
+        return dao.mergeMemorySources(hit.memoryId, candidate.sourceMessageIds.distinct(), confidence, importance, now) ?: hit
+    }
+
+    fun supersede(oldMemoryId: String, replacement: MemoryRecord, now: Long = System.currentTimeMillis()): MemoryRecord? {
+        val old = dao.getMemory(oldMemoryId) ?: return null
+        val retired = old.copy(
+            status = MemoryStatus.SUPERSEDED,
+            supersededById = replacement.memoryId,
+            validUntil = now,
+            version = old.version + 1,
+            updatedAt = now,
+        )
+        dao.updateMemory(retired)
+        return dao.insertMemory(replacement.copy(supersedesId = oldMemoryId, updatedAt = now))
+    }
+
+    suspend fun supersedeMemory(oldMemoryId: String, newRecord: MemoryRecord): MemoryRecord? =
+        supersede(oldMemoryId, newRecord)
 
     fun renderForPrompt(memories: List<MemoryRecord>): String {
         if (memories.isEmpty()) return ""
@@ -243,6 +343,7 @@ class MemoryManager(
 
     companion object {
         val LIVE_MEMORY_STATUSES = setOf(MemoryStatus.ACTIVE, MemoryStatus.PENDING_CONFIRM, MemoryStatus.CONFLICT)
+        const val SEMANTIC_DEDUP_THRESHOLD = 0.92
     }
 }
 
@@ -523,15 +624,17 @@ class ContextManager(
         var trimmedTask = taskText != rawTaskText
 
         val limit = request.longTermMemoryLimit.coerceAtLeast(0)
-        val hits = dao.run { memoryManager.retrieve(
+        val firstHits = dao.run { memoryManager.retrieve(
             MemoryQuery(
                 session = request.session, text = request.currentUserMessage,
                 includeGlobal = request.includeGlobalMemory, limit = limit,
             )
-        ) }.map { it.record }.filter { it.status == MemoryStatus.ACTIVE }
+        ) }
+        val hits = firstHits.map { it.record }.filter { it.status == MemoryStatus.ACTIVE }
         val candidates = if (hits.isNotEmpty()) hits.take(limit) else dao.run { memoryManager.retrieve(
             MemoryQuery(session = request.session, text = "", includeGlobal = request.includeGlobalMemory, limit = limit)
         ) }.map { it.record }.filter { it.status == MemoryStatus.ACTIVE }.take(limit)
+        val embeddingDegraded = firstHits.any { it.embeddingDegraded }
         val memoryLines = candidates.map { m -> m to memoryManager.renderForPrompt(listOf(m)) }
         val taskTokensNow = if (taskText.isEmpty()) 0 else tokenizer.count(taskText)
         val memoryCap = minOf((usable * MEMORY_SHARE).toInt(), usable - coreTokens - taskTokensNow).coerceAtLeast(0)
@@ -692,6 +795,7 @@ class ContextManager(
             tokenizer = tokenizer.name, currentUserMessageInjectedOnce = currentBlocks == 1 && !currentIdInRecent,
             status = if (trimmed) ContextStatus.TRIMMED else ContextStatus.OK,
             compactionApplied = compactionApplied, budgetExceededByTokens = 0,
+            embeddingDegraded = embeddingDegraded,
         )
     }
 

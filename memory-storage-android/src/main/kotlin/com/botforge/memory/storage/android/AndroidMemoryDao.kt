@@ -20,6 +20,10 @@ class AndroidMemoryDao(
     internal var ftsFailuresRemaining: Int = 0
 
     init {
+        try {
+            helper.setWriteAheadLoggingEnabled(true)
+        } catch (_: Exception) {
+        }
         db()
     }
 
@@ -28,6 +32,15 @@ class AndroidMemoryDao(
 
         override fun onConfigure(db: SQLiteDatabase) {
             db.setForeignKeyConstraintsEnabled(true)
+            try {
+                db.enableWriteAheadLogging()
+            } catch (_: Exception) {
+            }
+            applyBusyTimeout(db)
+        }
+
+        override fun onOpen(db: SQLiteDatabase) {
+            applyBusyTimeout(db)
         }
 
         override fun onCreate(db: SQLiteDatabase) {
@@ -44,9 +57,26 @@ class AndroidMemoryDao(
                     db.execSQL("ALTER TABLE memories ADD COLUMN dedup_key TEXT NOT NULL DEFAULT ''")
                 }
             }
+            if (oldVersion < 4) {
+                if (!columnExists(db, "memories", "valid_until")) {
+                    db.execSQL("ALTER TABLE memories ADD COLUMN valid_until INTEGER")
+                }
+                if (!columnExists(db, "memories", "superseded_by_id")) {
+                    db.execSQL("ALTER TABLE memories ADD COLUMN superseded_by_id TEXT")
+                }
+            }
             if (oldVersion < 2 || oldVersion < 3) {
                 reconcileDedupIndex(db)
             }
+            db.execSQL("CREATE TABLE IF NOT EXISTS memory_embeddings (memory_id TEXT PRIMARY KEY, dimensions INTEGER NOT NULL, vector TEXT NOT NULL)")
+            db.execSQL(
+                """CREATE TABLE IF NOT EXISTS embedding_retry_queue (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    memory_id TEXT NOT NULL,
+                    reason TEXT NOT NULL,
+                    created_at INTEGER NOT NULL
+                )"""
+            )
             db.execSQL("CREATE TABLE IF NOT EXISTS memory_meta (key TEXT PRIMARY KEY, value TEXT NOT NULL)")
             db.execSQL("CREATE TABLE IF NOT EXISTS memory_index (memory_id TEXT PRIMARY KEY, title TEXT NOT NULL, content TEXT NOT NULL)")
             var mode = existingFtsMode(db)
@@ -58,6 +88,13 @@ class AndroidMemoryDao(
     }
 
     private fun db(): SQLiteDatabase = helper.writableDatabase
+
+    private fun applyBusyTimeout(db: SQLiteDatabase) {
+        try {
+            db.rawQuery("PRAGMA busy_timeout = 5000", null).use { it.moveToFirst() }
+        } catch (_: Exception) {
+        }
+    }
 
     private fun <T> locked(block: () -> T): T = synchronized(lock) { block() }
 
@@ -239,6 +276,8 @@ class AndroidMemoryDao(
                 put("created_at", memory.createdAt)
                 put("updated_at", memory.updatedAt)
                 put("dedup_key", key)
+                put("valid_until", memory.validUntil)
+                put("superseded_by_id", memory.supersededById)
             }
             db().insertOrThrow("memories", null, cv)
             indexMemory(memory.copy(dedupKey = key))
@@ -344,6 +383,8 @@ class AndroidMemoryDao(
                 put("conflict_group", memory.conflictGroup)
                 put("updated_at", memory.updatedAt)
                 put("dedup_key", key)
+                put("valid_until", memory.validUntil)
+                put("superseded_by_id", memory.supersededById)
             }
             val count = db().update("memories", cv, "memory_id=?", arrayOf(memory.memoryId))
             if (count > 0) {
@@ -391,6 +432,14 @@ class AndroidMemoryDao(
                 null
             }
         }
+        fun nullableLong(col: String): Long? {
+            return try {
+                val i = c.getColumnIndexOrThrow(col)
+                if (c.isNull(i)) null else c.getLong(i)
+            } catch (_: Exception) {
+                null
+            }
+        }
         return MemoryRecord(
             memoryId = c.getString(c.getColumnIndexOrThrow("memory_id")),
             scope = MemoryScope.valueOf(c.getString(c.getColumnIndexOrThrow("scope"))),
@@ -410,6 +459,8 @@ class AndroidMemoryDao(
             dedupKey = str("dedup_key") ?: "",
             createdAt = c.getLong(c.getColumnIndexOrThrow("created_at")),
             updatedAt = c.getLong(c.getColumnIndexOrThrow("updated_at")),
+            validUntil = nullableLong("valid_until"),
+            supersededById = str("superseded_by_id"),
         )
     }
 
@@ -487,6 +538,93 @@ class AndroidMemoryDao(
 
     override fun countMemories(): Int = locked {
         db().rawQuery("SELECT COUNT(*) FROM memories", null).use { c -> if (c.moveToFirst()) c.getInt(0) else 0 }
+    }
+
+    internal fun journalMode(): String = locked {
+        db().rawQuery("PRAGMA journal_mode", null).use { c ->
+            if (c.moveToFirst()) (c.getString(0) ?: "").lowercase() else ""
+        }
+    }
+
+    internal fun busyTimeoutMs(): Int = locked {
+        db().rawQuery("PRAGMA busy_timeout", null).use { c ->
+            if (c.moveToFirst()) c.getInt(0) else 0
+        }
+    }
+
+    override fun saveEmbedding(memoryId: String, vector: FloatArray) {
+        locked {
+            val cv = ContentValues().apply {
+                put("memory_id", memoryId)
+                put("dimensions", vector.size)
+                put("vector", vector.joinToString(",") { it.toString() })
+            }
+            db().insertWithOnConflict("memory_embeddings", null, cv, SQLiteDatabase.CONFLICT_REPLACE)
+        }
+    }
+
+    override fun getEmbedding(memoryId: String): FloatArray? = locked {
+        db().rawQuery("SELECT vector FROM memory_embeddings WHERE memory_id=?", arrayOf(memoryId)).use { c ->
+            if (c.moveToFirst()) parseVector(c.getString(0)) else null
+        }
+    }
+
+    override fun vectorSearch(scopedIds: Collection<String>, queryVector: FloatArray, limit: Int): List<Pair<String, Double>> {
+        if (scopedIds.isEmpty() || queryVector.isEmpty()) return emptyList()
+        val vectors = locked {
+            val out = LinkedHashMap<String, FloatArray>()
+            val ids = scopedIds.toList()
+            var i = 0
+            while (i < ids.size) {
+                val chunk = ids.subList(i, minOf(i + 400, ids.size))
+                val placeholders = chunk.joinToString(",") { "?" }
+                db().rawQuery(
+                    "SELECT memory_id, vector FROM memory_embeddings WHERE memory_id IN ($placeholders)",
+                    chunk.toTypedArray(),
+                ).use { c ->
+                    while (c.moveToNext()) {
+                        val v = parseVector(c.getString(1))
+                        if (v != null) out[c.getString(0)] = v
+                    }
+                }
+                i += 400
+            }
+            out
+        }
+        val scored = ArrayList<Pair<String, Double>>()
+        for ((id, vec) in vectors) {
+            val sim = CosineSimilarity.of(queryVector, vec)
+            if (sim > 0.0) scored.add(id to sim)
+        }
+        return scored.sortedWith(compareByDescending<Pair<String, Double>> { it.second }.thenBy { it.first })
+            .take(limit.coerceAtLeast(1))
+    }
+
+    private fun parseVector(text: String?): FloatArray? {
+        if (text.isNullOrBlank()) return null
+        val parts = text.split(",")
+        val out = FloatArray(parts.size)
+        for (i in parts.indices) {
+            out[i] = parts[i].trim().toFloatOrNull() ?: return null
+        }
+        return out
+    }
+
+    override fun enqueueEmbeddingRetry(memoryId: String, reason: String) {
+        locked {
+            val cv = ContentValues().apply {
+                put("memory_id", memoryId)
+                put("reason", reason)
+                put("created_at", System.currentTimeMillis())
+            }
+            db().insert("embedding_retry_queue", null, cv)
+        }
+    }
+
+    override fun embeddingRetryCount(): Int = locked {
+        db().rawQuery("SELECT COUNT(*) FROM embedding_retry_queue", null).use { c ->
+            if (c.moveToFirst()) c.getInt(0) else 0
+        }
     }
 
     override fun insertSummary(summary: SessionSummaryRecord): SessionSummaryRecord = locked {
@@ -621,7 +759,7 @@ class AndroidMemoryDao(
     }
 
     companion object {
-        const val SCHEMA_VERSION = 3
+        const val SCHEMA_VERSION = 4
         const val FTS_FTS5 = 1
         const val FTS_FTS4 = 2
         const val FTS_PLAIN = 3
@@ -717,10 +855,21 @@ class AndroidMemoryDao(
                     conflict_group TEXT,
                     created_at INTEGER NOT NULL,
                     updated_at INTEGER NOT NULL,
-                    dedup_key TEXT NOT NULL DEFAULT ''
+                    dedup_key TEXT NOT NULL DEFAULT '',
+                    valid_until INTEGER,
+                    superseded_by_id TEXT
                 )"""
             )
             db.execSQL("CREATE INDEX IF NOT EXISTS idx_memories_scope ON memories(scope, scope_id, status)")
+            db.execSQL("CREATE TABLE IF NOT EXISTS memory_embeddings (memory_id TEXT PRIMARY KEY, dimensions INTEGER NOT NULL, vector TEXT NOT NULL)")
+            db.execSQL(
+                """CREATE TABLE IF NOT EXISTS embedding_retry_queue (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    memory_id TEXT NOT NULL,
+                    reason TEXT NOT NULL,
+                    created_at INTEGER NOT NULL
+                )"""
+            )
             reconcileDedupIndex(db)
             db.execSQL("CREATE TABLE IF NOT EXISTS memory_meta (key TEXT PRIMARY KEY, value TEXT NOT NULL)")
             db.execSQL("CREATE TABLE IF NOT EXISTS memory_index (memory_id TEXT PRIMARY KEY, title TEXT NOT NULL, content TEXT NOT NULL)")

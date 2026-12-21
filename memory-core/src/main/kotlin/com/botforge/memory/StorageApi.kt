@@ -35,6 +35,12 @@ interface MemoryDao {
     fun upsertTaskContext(context: TaskContextRecord): TaskContextRecord
     fun taskContext(sessionId: String): TaskContextRecord?
 
+    fun vectorSearch(scopedIds: Collection<String>, queryVector: FloatArray, limit: Int = 20): List<Pair<String, Double>> = emptyList()
+    fun saveEmbedding(memoryId: String, vector: FloatArray) {}
+    fun getEmbedding(memoryId: String): FloatArray? = null
+    fun enqueueEmbeddingRetry(memoryId: String, reason: String) {}
+    fun embeddingRetryCount(): Int = 0
+
     fun <T> transaction(block: (MemoryDao) -> T): T
     fun close()
 }
