@@ -24,3 +24,51 @@ object CosineSimilarity {
         return sim.coerceIn(-1.0, 1.0)
     }
 }
+
+class LocalHashEmbeddingProvider : EmbeddingProvider {
+    override val dimensions: Int = DIMENSIONS
+
+    override suspend fun embed(text: String): FloatArray {
+        val tokens = tokenize(text).ifEmpty { listOf("") }
+        val vector = FloatArray(DIMENSIONS)
+        for (token in tokens) {
+            val hash = stableHash(token)
+            val index = ((hash ushr 1) % DIMENSIONS.toLong()).toInt()
+            val sign = if ((hash and 1L) == 0L) 1f else -1f
+            vector[index] += sign
+        }
+        return normalize(vector)
+    }
+
+    private fun tokenize(text: String): List<String> =
+        text.lowercase().map { if (it.isLetterOrDigit()) it else ' ' }
+            .joinToString("").split(' ').filter { it.isNotEmpty() }
+
+    private fun stableHash(token: String): Long {
+        var h = HASH_OFFSET
+        for (ch in token) {
+            h = h xor ch.code.toLong()
+            h *= HASH_PRIME
+        }
+        return h
+    }
+
+    private fun normalize(vector: FloatArray): FloatArray {
+        var sum = 0.0
+        for (value in vector) sum += value.toDouble() * value.toDouble()
+        if (sum <= 0.0) {
+            val fallback = FloatArray(DIMENSIONS)
+            fallback[0] = 1f
+            return fallback
+        }
+        val norm = kotlin.math.sqrt(sum).toFloat()
+        for (i in vector.indices) vector[i] = vector[i] / norm
+        return vector
+    }
+
+    companion object {
+        private const val DIMENSIONS = 384
+        private const val HASH_OFFSET = -3750763034362895579L
+        private const val HASH_PRIME = 1099511628211L
+    }
+}

@@ -2,6 +2,7 @@ package com.botforge.harness.memory.engine
 
 import com.botforge.harness.core.ModelGateway
 import com.botforge.memory.EngineConfig
+import com.botforge.memory.EmbeddingProvider
 import com.botforge.memory.MemoryDao
 import com.botforge.memory.MemoryEngine
 import com.botforge.memory.MemoryEngines
@@ -15,6 +16,7 @@ object MemoryEngineFactory {
         modelContextWindow: Int = MemoryEnginePortBridge.DEFAULT_CONTEXT_WINDOW,
         gateway: ModelGateway? = null,
         allowGlobalMemoryWrite: Boolean = false,
+        embeddingProvider: EmbeddingProvider? = null,
     ): MemoryEnginePortBridge {
         val invoker: GatewayModelInvoker? = gateway?.let { GatewayModelInvoker(it, modelId) }
         val engine: MemoryEngine = MemoryEngines.create(
@@ -22,6 +24,7 @@ object MemoryEngineFactory {
             config = EngineConfig(modelContextWindow = modelContextWindow, modelId = modelId),
             invoker = invoker,
             allowGlobalMemoryWrite = allowGlobalMemoryWrite,
+            embeddingProvider = embeddingProvider,
         )
         return MemoryEnginePortBridge(
             engine = engine,

@@ -120,12 +120,13 @@ class MemoryOrchestrator(
     private val allowGlobalMemoryWrite: Boolean = false,
     private val clock: () -> Long = { System.currentTimeMillis() },
     ioDispatcher: kotlinx.coroutines.CoroutineDispatcher = kotlinx.coroutines.Dispatchers.Default,
+    embeddingProvider: EmbeddingProvider? = null,
 ) : MemoryEngine {
     private val rawDao: MemoryDao = dao
     private val sdao = SuspendMemoryDao(dao, ioDispatcher)
     private val ioDispatcherRef = ioDispatcher
     private val tokenizer: TokenCounter = TokenizerRegistry.counterFor(config.modelId, config.tokenizer)
-    private val memoryManager = MemoryManager(dao, tokenizer)
+    private val memoryManager = MemoryManager(dao, tokenizer, embeddingProvider)
     private val compactionEngine = if (summaryGenerator != null) CompactionEngine(sdao, summaryGenerator, tokenizer) else null
     private val contextManager = ContextManager(sdao, memoryManager, compactionEngine, clock)
 
@@ -225,10 +226,17 @@ class MemoryOrchestrator(
                 "storage error: ${e.javaClass.simpleName}",
             )
         }
+        indexWrittenEmbeddings(written)
         return ExtractionReport(
             if (written.isEmpty()) ExtractionStatus.EMPTY else ExtractionStatus.EXTRACTED,
             written, 0, lastId,
         )
+    }
+
+    private suspend fun indexWrittenEmbeddings(records: List<MemoryRecord>) {
+        for (record in records) {
+            runCatching { memoryManager.indexEmbedding(record.memoryId, record.content) }
+        }
     }
 
     override suspend fun compactContext(session: SessionKey): CompactionResult {
@@ -323,7 +331,9 @@ object MemoryEngines {
         memoryExtractor: MemoryExtractor? = invoker?.let { PromptMemoryExtractor(it) } ?: RuleBasedMemoryExtractor(),
         conflictResolver: MemoryConflictResolver? = invoker?.let { PromptConflictResolver(it) },
         allowGlobalMemoryWrite: Boolean = false,
+        embeddingProvider: EmbeddingProvider? = null,
     ): MemoryOrchestrator = MemoryOrchestrator(
         dao, config, summaryGenerator, memoryExtractor, conflictResolver, allowGlobalMemoryWrite,
+        embeddingProvider = embeddingProvider,
     )
 }
