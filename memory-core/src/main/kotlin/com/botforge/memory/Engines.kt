@@ -216,6 +216,15 @@ class MemoryManager(
         dao.memoriesInScope(session.stableId(), includeGlobal)
 
     fun retrieve(query: MemoryQuery): List<ScoredMemory> {
+        if (embeddingProvider != null) {
+            val queued = runCatching { dao.embeddingRetryCount() }.getOrDefault(0)
+            if (queued > 0) {
+                val drained = runCatching { kotlinx.coroutines.runBlocking { drainEmbeddingRetries() } }
+                drained.exceptionOrNull()?.let { e ->
+                    if (e is kotlinx.coroutines.CancellationException) throw e
+                }
+            }
+        }
         val sessionId = query.session.stableId()
         val scoped = dao.memoriesInScope(sessionId, query.includeGlobal)
             .filter { it.status in query.statuses }
@@ -301,6 +310,29 @@ class MemoryManager(
         if (vector.isEmpty()) return false
         dao.saveEmbedding(memoryId, vector)
         return true
+    }
+
+    suspend fun drainEmbeddingRetries(limit: Int = 20): Int {
+        if (embeddingProvider == null) return 0
+        var indexed = 0
+        for ((memoryId, _) in dao.takeEmbeddingRetries(limit)) {
+            val ok = runCatching {
+                val record = dao.getMemory(memoryId)
+                if (record == null || record.content.isBlank()) {
+                    dao.clearEmbeddingRetry(memoryId)
+                    false
+                } else {
+                    val rebuilt = indexEmbedding(memoryId, record.content)
+                    if (rebuilt) dao.clearEmbeddingRetry(memoryId)
+                    rebuilt
+                }
+            }.getOrElse { e ->
+                if (e is kotlinx.coroutines.CancellationException) throw e
+                false
+            }
+            if (ok) indexed++
+        }
+        return indexed
     }
 
     suspend fun deduplicateSemantically(session: SessionKey, candidate: MemoryCandidate): MemoryRecord? {

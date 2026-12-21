@@ -623,6 +623,26 @@ class AndroidMemoryDao(
         }
     }
 
+    override fun takeEmbeddingRetries(limit: Int): List<Pair<String, String>> = locked {
+        val capped = limit.coerceAtLeast(1)
+        db().rawQuery(
+            "SELECT memory_id, reason FROM embedding_retry_queue ORDER BY id ASC LIMIT ?",
+            arrayOf(capped.toString()),
+        ).use { c ->
+            val out = ArrayList<Pair<String, String>>()
+            while (c.moveToNext()) {
+                out.add(c.getString(0) to c.getString(1))
+            }
+            out
+        }
+    }
+
+    override fun clearEmbeddingRetry(memoryId: String) {
+        locked {
+            db().delete("embedding_retry_queue", "memory_id=?", arrayOf(memoryId))
+        }
+    }
+
     override fun insertSummary(summary: SessionSummaryRecord): SessionSummaryRecord = locked {
         inTransaction { insertSummaryRow(summary) }
     }
