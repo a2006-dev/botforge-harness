@@ -30,6 +30,7 @@ fun AgentEvent.toEnvelope(seq: Long, ts: Long, runId: String, sessionId: String)
     )
 }
 
+@Suppress("REDUNDANT_ELSE")
 private fun describe(event: AgentEvent): Pair<String, JsonElement> = when (event) {
     is AgentEvent.RunStarted -> "run.started" to buildJsonObject {
         put("runId", JsonPrimitive(event.runId))

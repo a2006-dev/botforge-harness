@@ -15,7 +15,7 @@ fun canonicalArgsHash(toolName: String, args: JsonElement?): String {
 fun idempotencyKey(runId: String, step: Int, toolName: String, argsHash: String): String =
     sha256Hex("$runId|$step|$toolName|$argsHash")
 
-private fun canonicalJson(element: JsonElement): String = when (element) {
+fun canonicalJson(element: JsonElement): String = when (element) {
     is JsonObject -> element.keys.sorted().joinToString(prefix = "{", postfix = "}", separator = ",") { key ->
         JsonPrimitive(key).toString() + ":" + canonicalJson(element.getValue(key))
     }

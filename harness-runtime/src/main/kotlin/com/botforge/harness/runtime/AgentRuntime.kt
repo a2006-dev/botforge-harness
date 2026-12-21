@@ -422,9 +422,7 @@ class DefaultAgentRuntime(
         val partial = textBuffer.toString()
         if (partial.isBlank()) return
         withContext(NonCancellable) {
-            runCatching { memoryAdapter.appendAssistantMessage(session, partial, idFactory()) }.onFailure { error ->
-                if (error is CancellationException) throw error
-            }
+            runCatching { memoryAdapter.appendAssistantMessage(session, partial, idFactory()) }
         }
     }
 
@@ -570,7 +568,7 @@ class DefaultAgentRuntime(
         } catch (error: Throwable) {
             null
         }
-        if (path == null) return resultPruner.prune(content, limit)
+        if (path.isNullOrBlank()) return resultPruner.prune(content, limit)
         val preview = resultPruner.prune(content, minOf(limit, SPILL_PREVIEW_CHARS))
         return "$preview\n[工具结果已落盘: $path] 完整内容在 $path，可用 read_file 工具读"
     }
