@@ -18,7 +18,7 @@ import java.util.concurrent.ConcurrentHashMap
 class DefaultApprovalService(
     private val defaultTimeoutMs: Long = DEFAULT_APPROVAL_TIMEOUT_MS,
     private val store: ApprovalStore? = null,
-    private val grants: SessionApprovalGrants = SessionApprovalGrants(),
+    private val grants: SessionApprovalGrants = SessionApprovalGrants.shared,
 ) : ApprovalService {
 
     private val pending = ConcurrentHashMap<String, CompletableDeferred<ApprovalResult>>()

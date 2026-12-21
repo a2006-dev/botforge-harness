@@ -19,12 +19,12 @@ class DefaultPolicyEngine(
 ) : PolicyEngine {
 
     constructor(approvalPolicy: (SessionKey) -> ApprovalPolicy) :
-        this(approvalPolicy, SessionApprovalGrants())
+        this(approvalPolicy, SessionApprovalGrants.shared)
 
     constructor(grants: SessionApprovalGrants) :
         this({ ApprovalPolicy.ASK }, grants)
 
-    constructor() : this({ ApprovalPolicy.ASK }, SessionApprovalGrants())
+    constructor() : this({ ApprovalPolicy.ASK }, SessionApprovalGrants.shared)
 
     override suspend fun check(request: PolicyRequest): PolicyDecision =
         decide(request, approvalPolicy(request.session))

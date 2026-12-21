@@ -129,10 +129,10 @@ private fun declaredTypes(raw: JsonObject): List<String> {
 private fun matchesType(type: String, value: JsonElement): Boolean {
     if (type !in VALID_TYPES) return true
     return when (type) {
-        "string" -> value is JsonPrimitive && value.isString
+        "string" -> value is JsonPrimitive && value !is JsonNull && value.isString
         "number" -> isNumber(value)
         "integer" -> isInteger(value)
-        "boolean" -> value is JsonPrimitive && !value.isString && value.content.toBooleanStrictOrNull() != null
+        "boolean" -> primitiveContent(value)?.toBooleanStrictOrNull() != null
         "array" -> value is JsonArray
         "object" -> value is JsonObject
         "null" -> value is JsonNull
@@ -140,14 +140,20 @@ private fun matchesType(type: String, value: JsonElement): Boolean {
     }
 }
 
+private fun primitiveContent(value: JsonElement): String? {
+    if (value !is JsonPrimitive) return null
+    if (value is JsonNull) return null
+    if (value.isString) return null
+    return value.content
+}
+
 private fun isNumber(value: JsonElement): Boolean {
-    if (value !is JsonPrimitive || value is JsonNull || value.isString) return false
-    return value.content.toDoubleOrNull() != null
+    val content = primitiveContent(value) ?: return false
+    return content.toDoubleOrNull() != null
 }
 
 private fun isInteger(value: JsonElement): Boolean {
-    if (value !is JsonPrimitive || value is JsonNull || value.isString) return false
-    val content = value.content
+    val content = primitiveContent(value) ?: return false
     if (content.toLongOrNull() != null) return true
     val asDouble = content.toDoubleOrNull() ?: return false
     return asDouble.isFinite() && asDouble % 1.0 == 0.0
@@ -222,9 +228,19 @@ private fun validateArray(raw: JsonObject, value: JsonArray, path: String): List
     return errors
 }
 
+private fun declaredProperties(raw: JsonObject): Map<String, JsonSchema> {
+    val properties = raw["properties"] as? JsonObject ?: return emptyMap()
+    val result = LinkedHashMap<String, JsonSchema>()
+    for ((name, element) in properties) {
+        val child = element as? JsonObject ?: JsonObject(emptyMap())
+        result[name] = JsonSchema(child)
+    }
+    return result
+}
+
 private fun validateObject(raw: JsonObject, value: JsonObject, path: String): List<String> {
     val errors = mutableListOf<String>()
-    val declared = (raw["properties"] as? JsonObject)?.mapValues { JsonSchema(it.value as JsonObject) } ?: emptyMap()
+    val declared = declaredProperties(raw)
     val required = (raw["required"] as? JsonArray)
         ?.mapNotNull { (it as? JsonPrimitive)?.content }
         ?: emptyList()

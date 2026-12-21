@@ -44,6 +44,7 @@ import com.botforge.harness.core.ToolResultPruner
 import com.botforge.harness.core.ToolSpec
 import com.botforge.harness.core.Usage
 import com.botforge.harness.core.UserIdentity
+import com.botforge.harness.core.canonicalJson
 import com.botforge.harness.core.contentOrNull
 import com.botforge.harness.core.isTerminal
 import com.botforge.harness.core.rejectReason
@@ -102,6 +103,8 @@ class DefaultAgentRuntime(
     private val modelTimeoutMs: Long = DEFAULT_MODEL_TIMEOUT_MS,
     private val modelContextWindow: Int = DEFAULT_MODEL_WINDOW,
     private val toolFilter: (List<ToolSpec>) -> List<ToolSpec> = { it },
+    private val maxWallTimeMs: Long = DEFAULT_MAX_WALL_TIME_MS,
+    private val traceSink: RunTraceSink? = null,
 ) : AgentRuntime {
 
     private val runs = ConcurrentHashMap<String, RunState>()
@@ -118,6 +121,8 @@ class DefaultAgentRuntime(
         val job = scope.launch(start = CoroutineStart.LAZY) {
             var cancellation: CancellationException? = null
             val queue = sessionQueue as? DefaultSessionQueue
+            val queueStartNanos = System.nanoTime()
+            val trace = RunTraceRecorder(request)
             val outcome: RunResult = try {
                 val ticket = sessionQueue.enqueue(request.session, request)
                 val rejected = if (ticket.dropped) ticket.droppedReason ?: QUEUE_DROPPED_REASON else null
@@ -127,7 +132,10 @@ class DefaultAgentRuntime(
                     RunResult.Cancelled(queue.droppedReason(request.session, request.runId) ?: QUEUE_DROPPED_REASON)
                 } else {
                     val handle = sessionManager.open(request.session)
-                    handle.mutex.withLock { drive(request, events, recorder) }
+                    handle.mutex.withLock {
+                        trace.queue(elapsedMs(queueStartNanos))
+                        drive(request, events, recorder, trace)
+                    }
                 }
             } catch (c: CancellationException) {
                 cancellation = c
@@ -144,6 +152,7 @@ class DefaultAgentRuntime(
                         is RunResult.RequiresApproval -> CoreRunState.AWAITING_APPROVAL
                     }
                 )
+                trace.finish(outcome)
                 events.emit(AgentEvent.RunFinished(request.runId, outcome))
                 deferred.complete(outcome)
                 runs.remove(request.runId, state)
@@ -183,10 +192,12 @@ class DefaultAgentRuntime(
         request: RunRequest,
         events: MutableSharedFlow<AgentEvent>,
         recorder: RunRecorder,
+        trace: RunTraceRecorder,
     ): RunResult {
         val runId = request.runId
         val session = request.session
         val caller = request.input.sender
+        val runStartNanos = System.nanoTime()
         events.emit(AgentEvent.RunStarted(runId, session))
         recorder.start()
         val store = attachmentStore
@@ -214,8 +225,13 @@ class DefaultAgentRuntime(
         var consecutiveToolFailures: Int = 0
         var lastMeasurement: TokenMeasurement? = null
         val executedCalls: MutableMap<String, String> = mutableMapOf<String, String>()
+        var lastCallSignature: String? = null
+        var signatureRepeats: Int = 0
         while (turn < maxTurns) {
             turn += 1
+            if (maxWallTimeMs > 0 && elapsedMs(runStartNanos) > maxWallTimeMs) {
+                return RunResult.Failed(IllegalStateException(WALL_TIME_EXCEEDED_REASON))
+            }
             var systemPrompt = request.systemPrompt ?: systemPromptBuilder.build(
                 PromptContext(
                     session = session,
@@ -225,6 +241,7 @@ class DefaultAgentRuntime(
                     nowMillis = clock(),
                 )
             )
+            val memoryStartNanos = System.nanoTime()
             val contextOutcome = contextManager.build(
                 ContextRequest(
                     session = session,
@@ -235,6 +252,7 @@ class DefaultAgentRuntime(
                     currentUserMessageId = currentUserMessageId,
                 )
             )
+            trace.memory(elapsedMs(memoryStartNanos))
             if (!contextOutcome.accepted) {
                 return RunResult.Failed(
                     IllegalStateException(
@@ -272,13 +290,21 @@ class DefaultAgentRuntime(
                 maxOutputTokens = maxOutputTokens,
                 stream = true,
             )
+            val modelStartNanos = System.nanoTime()
             val streamFailed = try {
-                collectModelStream(modelRequest, events, runId, textBuffer, toolCalls)
-                false
-            } catch (timeout: TimeoutCancellationException) {
-                currentCoroutineContext().ensureActive()
-                true
+                try {
+                    collectModelStream(modelRequest, events, runId, textBuffer, toolCalls)
+                    false
+                } catch (timeout: TimeoutCancellationException) {
+                    currentCoroutineContext().ensureActive()
+                    true
+                }
+            } catch (cancelled: CancellationException) {
+                trace.model(elapsedMs(modelStartNanos))
+                persistPartialOutput(session, textBuffer)
+                throw cancelled
             }
+            trace.model(elapsedMs(modelStartNanos))
             if (streamFailed) {
                 return RunResult.Failed(IllegalStateException(MODEL_TIMEOUT_REASON))
             }
@@ -303,13 +329,25 @@ class DefaultAgentRuntime(
             if (toolCalls.isEmpty()) {
                 recorder.turn(turn, text)
                 events.emit(AgentEvent.MessageProduced(runId, text))
-                extractLongTermMemory(session)
+                launchMemoryExtraction(session)
                 return RunResult.Completed(text, tokenMeasurement = lastMeasurement ?: tokenMeter.snapshot(runId))
             }
             recorder.pending(turn, text, toolCalls)
             for (call in toolCalls) {
                 val key = call.callId
                 val previous = executedCalls[key]
+                val signature = callSignature(call)
+                if (signature == lastCallSignature) {
+                    signatureRepeats += 1
+                } else {
+                    lastCallSignature = signature
+                    signatureRepeats = 1
+                }
+                if (signatureRepeats >= MAX_IDENTICAL_CALL_REPEATS) {
+                    return RunResult.Failed(
+                        IllegalStateException("$LOOP_DETECTED_REASON: ${call.name} 连续重复 $signatureRepeats 次")
+                    )
+                }
                 var executed = true
                 val outcome: ToolOutcome = if (previous != null) {
                     executed = false
@@ -339,7 +377,9 @@ class DefaultAgentRuntime(
                         )
                     } else {
                         recordLedger(runId, call, ToolLedgerState.EXECUTING, null)
+                        val toolStartNanos = System.nanoTime()
                         val toolOutcome = runTool(call, request, events, recorder, exposedToolNames)
+                        trace.tool(elapsedMs(toolStartNanos))
                         recordLedger(
                             runId,
                             call,
@@ -363,18 +403,36 @@ class DefaultAgentRuntime(
             }
             recorder.batchDone(turn, text)
         }
-        extractLongTermMemory(session)
+        launchMemoryExtraction(session)
         return RunResult.Completed(
             lastText + MAX_TURNS_TRUNCATION_NOTICE,
             tokenMeasurement = lastMeasurement ?: tokenMeter.snapshot(runId),
         )
     }
 
-    private suspend fun extractLongTermMemory(session: SessionKey) {
-        runCatching { memoryAdapter.extractMemories(session) }.onFailure { error ->
-            if (error is CancellationException) throw error
+    private fun launchMemoryExtraction(session: SessionKey) {
+        scope.launch {
+            runCatching { memoryAdapter.extractMemories(session) }.onFailure { error ->
+                if (error is CancellationException) throw error
+            }
         }
     }
+
+    private suspend fun persistPartialOutput(session: SessionKey, textBuffer: StringBuilder) {
+        val partial = textBuffer.toString()
+        if (partial.isBlank()) return
+        withContext(NonCancellable) {
+            runCatching { memoryAdapter.appendAssistantMessage(session, partial, idFactory()) }.onFailure { error ->
+                if (error is CancellationException) throw error
+            }
+        }
+    }
+
+    private fun callSignature(call: ToolCall): String =
+        call.name + "\u0000" + canonicalJson(call.arguments)
+
+    private fun elapsedMs(startNanos: Long): Long =
+        ((System.nanoTime() - startNanos) / 1_000_000L).coerceAtLeast(0L)
 
     private suspend fun collectModelStream(
         request: ModelRequest,
@@ -504,8 +562,7 @@ class DefaultAgentRuntime(
     private suspend fun renderResult(result: ToolResult, maxChars: Int): String {
         val limit = if (maxChars > 0) maxChars else DEFAULT_MAX_RESULT_CHARS
         val content = result.contentOrNull() ?: ""
-        val pruned = resultPruner.prune(content, limit)
-        if (pruned.length <= limit) return pruned
+        if (content.length < SPILL_THRESHOLD_CHARS) return resultPruner.prune(content, limit)
         val path = try {
             spillStore.spill(result.callId, content)
         } catch (cancelled: CancellationException) {
@@ -513,7 +570,9 @@ class DefaultAgentRuntime(
         } catch (error: Throwable) {
             null
         }
-        return if (path == null) pruned else "$pruned\n完整内容在 $path，可用 read_file 工具读"
+        if (path == null) return resultPruner.prune(content, limit)
+        val preview = resultPruner.prune(content, minOf(limit, SPILL_PREVIEW_CHARS))
+        return "$preview\n[工具结果已落盘: $path] 完整内容在 $path，可用 read_file 工具读"
     }
 
     private fun buildMessages(context: ContextResult): List<ChatMessage> {
@@ -606,6 +665,64 @@ class DefaultAgentRuntime(
 
     private data class ToolOutcome(val result: ToolResult, val maxChars: Int)
 
+    private inner class RunTraceRecorder(private val request: RunRequest) {
+
+        private val startNanos: Long = System.nanoTime()
+        private var queueMs: Long = 0L
+        private var memoryRetrievalMs: Long = 0L
+        private var modelMs: Long = 0L
+        private var toolMs: Long = 0L
+
+        fun queue(ms: Long) {
+            queueMs += ms
+        }
+
+        fun memory(ms: Long) {
+            memoryRetrievalMs += ms
+        }
+
+        fun model(ms: Long) {
+            modelMs += ms
+        }
+
+        fun tool(ms: Long) {
+            toolMs += ms
+        }
+
+        fun finish(outcome: RunResult) {
+            val sink = traceSink ?: return
+            runCatching {
+                val measurement = tokenMeter.snapshot(request.runId)
+                val inputTokens = measurement.inputTokens
+                val outputTokens = measurement.outputTokens
+                val entry = RunTraceEntry(
+                    runId = request.runId,
+                    sessionId = request.session.chatId,
+                    modelId = modelId,
+                    queueMs = queueMs,
+                    memoryRetrievalMs = memoryRetrievalMs,
+                    modelMs = modelMs,
+                    toolMs = toolMs,
+                    totalMs = elapsedMs(startNanos),
+                    inputTokens = inputTokens,
+                    outputTokens = outputTokens,
+                    estimatedCostUsd = estimateCostUsd(inputTokens, outputTokens),
+                    finalStatus = when (outcome) {
+                        is RunResult.Completed -> TRACE_STATUS_COMPLETED
+                        is RunResult.Cancelled -> TRACE_STATUS_CANCELLED
+                        is RunResult.Failed -> TRACE_STATUS_FAILED
+                        is RunResult.RequiresApproval -> TRACE_STATUS_REQUIRES_APPROVAL
+                    },
+                )
+                sink.record(entry)
+            }
+        }
+
+        private fun estimateCostUsd(inputTokens: Int, outputTokens: Int): Double =
+            inputTokens.toDouble() / 1_000_000.0 * TRACE_INPUT_USD_PER_MILLION +
+                outputTokens.toDouble() / 1_000_000.0 * TRACE_OUTPUT_USD_PER_MILLION
+    }
+
     private class DefaultRunHandle(
         override val runId: String,
         override val job: Job,
@@ -634,5 +751,17 @@ class DefaultAgentRuntime(
         const val TOOL_FAILURE_EXHAUSTED_REASON: String = "工具连续失败次数超过上限"
         const val MAX_TURNS_TRUNCATION_NOTICE: String = "\n[已达最大轮数上限，本次运行被提前结束]"
         const val LEDGER_SUMMARY_MAX_CHARS: Int = 512
+        const val SPILL_THRESHOLD_CHARS: Int = 8_192
+        const val SPILL_PREVIEW_CHARS: Int = 2_048
+        const val MAX_IDENTICAL_CALL_REPEATS: Int = 3
+        const val LOOP_DETECTED_REASON: String = "loop detected"
+        const val DEFAULT_MAX_WALL_TIME_MS: Long = 600_000L
+        const val WALL_TIME_EXCEEDED_REASON: String = "wall time budget exceeded"
+        const val TRACE_STATUS_COMPLETED: String = "completed"
+        const val TRACE_STATUS_CANCELLED: String = "cancelled"
+        const val TRACE_STATUS_FAILED: String = "failed"
+        const val TRACE_STATUS_REQUIRES_APPROVAL: String = "requires_approval"
+        const val TRACE_INPUT_USD_PER_MILLION: Double = 0.0
+        const val TRACE_OUTPUT_USD_PER_MILLION: Double = 0.0
     }
 }

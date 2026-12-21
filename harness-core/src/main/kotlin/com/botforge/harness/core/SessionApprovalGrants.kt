@@ -7,7 +7,7 @@ class SessionApprovalGrants {
     private val grants = ConcurrentHashMap<String, MutableSet<String>>()
 
     fun grant(sessionId: String, toolName: String) {
-        grants.computeIfAbsent(sessionId) { ConcurrentHashMap.newKeySet() }.add(toolName)
+        grants.computeIfAbsent(sessionId) { ConcurrentHashMap.newKeySet<String>() }.add(toolName)
     }
 
     fun grant(session: SessionKey, toolName: String) {
@@ -40,6 +40,8 @@ class SessionApprovalGrants {
     }
 
     companion object {
+        val shared: SessionApprovalGrants = SessionApprovalGrants()
+
         fun sessionIdOf(session: SessionKey): String =
             listOf(session.platform, session.botAccountId, session.chatType.name, session.chatId)
                 .joinToString("|") { it.replace("%", "%25").replace("|", "%7C") }

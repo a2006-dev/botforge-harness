@@ -27,12 +27,14 @@ import com.botforge.harness.core.UserIdentity
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.yield
 import java.util.concurrent.atomic.AtomicInteger
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNotNull
 
 private const val EXTRACTION_REPLY: String = "extraction reply"
+private const val EXTRACTION_POLL_LIMIT: Int = 1_000
 
 private val EXTRACTION_SESSION: SessionKey = SessionKey("qq", "bot-1", ChatType.PRIVATE, "chat-extract")
 
@@ -116,6 +118,11 @@ class MemoryExtractionTest {
         val handle = runtime.run(request)
         val outcome = assertNotNull(handle.await() as? RunResult.Completed)
         assertEquals(EXTRACTION_REPLY, outcome.finalText)
+        var polls = 0
+        while (memory.extractions.get() < 1 && polls < EXTRACTION_POLL_LIMIT) {
+            polls += 1
+            yield()
+        }
         assertEquals(1, memory.extractions.get())
         assertEquals(listOf(EXTRACTION_SESSION), memory.extractedSessions.toList())
     }
