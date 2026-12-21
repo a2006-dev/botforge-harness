@@ -54,6 +54,9 @@ class HarnessHolder(context: Context) {
 
     val settings: HarnessSettings = HarnessSettings(appContext)
 
+    @Volatile
+    private var memoryAdapterRef: MemoryEngineAdapter? = null
+
     private val toolTimeoutMs: Long = DefaultAgentRuntime.DEFAULT_TOOL_TIMEOUT_MS
 
     private val shellExecutorFactory: ShellExecutorFactory = ShellExecutorFactoryImpl(
@@ -76,6 +79,7 @@ class HarnessHolder(context: Context) {
             gateway = gateway,
         )
         val adapter = MemoryEngineAdapter(port, modelId)
+        memoryAdapterRef = adapter
         val config = if (resolved == null) {
             HarnessConfig(
                 baseDir = appContext.filesDir.toPath(),
@@ -115,6 +119,19 @@ class HarnessHolder(context: Context) {
 
     val toolRegistry: ToolRegistry
         get() = assembledDelegate.value.toolRegistry
+
+    val memoryAdapter: MemoryEngineAdapter?
+        get() {
+            if (!assembledDelegate.isInitialized()) return null
+            assembledDelegate.value
+            return memoryAdapterRef
+        }
+
+    val memoryDao: AndroidMemoryDao?
+        get() = runCatching {
+            assembledDelegate.value
+            memoryDaoDelegate.value
+        }.getOrNull()
 
     val availableShellTiers: Set<PrivilegeTier>
         get() = assembledDelegate.value.shellGateway.availableTiers()
