@@ -32,10 +32,6 @@ class AndroidMemoryDao(
 
         override fun onConfigure(db: SQLiteDatabase) {
             db.setForeignKeyConstraintsEnabled(true)
-            try {
-                db.enableWriteAheadLogging()
-            } catch (_: Exception) {
-            }
             applyBusyTimeout(db)
         }
 
