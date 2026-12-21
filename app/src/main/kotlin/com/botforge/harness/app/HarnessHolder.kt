@@ -66,7 +66,8 @@ class HarnessHolder(context: Context) {
     )
 
     private val assembledDelegate = lazy(LazyThreadSafetyMode.SYNCHRONIZED) {
-        val resolved = settings.toResolvedConfig(settings.loadModel())
+        val modelSettings = settings.loadModel()
+        val resolved = settings.toResolvedConfig(modelSettings)
         val pluginsDir = appContext.filesDir.toPath().resolve(PLUGINS_DIR_NAME)
         val modelId = resolved?.modelName ?: DefaultAgentRuntime.DEFAULT_MODEL_ID
         val gateway: ModelGateway? = resolved?.let {
@@ -91,6 +92,9 @@ class HarnessHolder(context: Context) {
                 approvalStore = approvalStore,
                 toolLedger = toolLedger,
                 memoryAdapter = adapter,
+                maxInputTokensPerRun = modelSettings.maxInputTokensPerRun,
+                maxOutputTokensPerRun = modelSettings.maxOutputTokensPerRun,
+                maxCostUsdPerRun = modelSettings.maxCostUsdPerRun,
             )
         } else {
             HarnessConfig(
@@ -103,6 +107,9 @@ class HarnessHolder(context: Context) {
                 approvalStore = approvalStore,
                 toolLedger = toolLedger,
                 memoryAdapter = adapter,
+                maxInputTokensPerRun = modelSettings.maxInputTokensPerRun,
+                maxOutputTokensPerRun = modelSettings.maxOutputTokensPerRun,
+                maxCostUsdPerRun = modelSettings.maxCostUsdPerRun,
             )
         }
         HarnessAssembly.build(config)

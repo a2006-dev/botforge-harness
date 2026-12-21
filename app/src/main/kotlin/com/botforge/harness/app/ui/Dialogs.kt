@@ -30,6 +30,9 @@ fun SettingsDialog(onDismiss: () -> Unit) {
     var apiEndpoint by remember { mutableStateOf(initial.apiEndpoint) }
     var apiKey by remember { mutableStateOf(initial.apiKey) }
     var modelName by remember { mutableStateOf(initial.modelName) }
+    var inputTokenText by remember { mutableStateOf(initial.maxInputTokensPerRun.toString()) }
+    var outputTokenText by remember { mutableStateOf(initial.maxOutputTokensPerRun.toString()) }
+    var costText by remember { mutableStateOf(initial.maxCostUsdPerRun.toString()) }
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text("Model settings", color = colors.textPrimary) },
@@ -66,6 +69,30 @@ fun SettingsDialog(onDismiss: () -> Unit) {
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth(),
                 )
+                Spacer(Modifier.height(8.dp))
+                OutlinedTextField(
+                    value = inputTokenText,
+                    onValueChange = { inputTokenText = it },
+                    label = { Text("Max input tokens per run (0 = off)") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                Spacer(Modifier.height(8.dp))
+                OutlinedTextField(
+                    value = outputTokenText,
+                    onValueChange = { outputTokenText = it },
+                    label = { Text("Max output tokens per run (0 = off)") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                Spacer(Modifier.height(8.dp))
+                OutlinedTextField(
+                    value = costText,
+                    onValueChange = { costText = it },
+                    label = { Text("Max cost USD per run (0 = off)") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth(),
+                )
                 Spacer(Modifier.height(10.dp))
                 Row(modifier = Modifier.fillMaxWidth()) {
                     Text(
@@ -98,6 +125,9 @@ fun SettingsDialog(onDismiss: () -> Unit) {
                         apiEndpoint = apiEndpoint.trim(),
                         apiKey = apiKey.trim(),
                         modelName = modelName.trim(),
+                        maxInputTokensPerRun = inputTokenText.trim().toIntOrNull() ?: 0,
+                        maxOutputTokensPerRun = outputTokenText.trim().toIntOrNull() ?: 0,
+                        maxCostUsdPerRun = costText.trim().toDoubleOrNull() ?: 0.0,
                     )
                 )
                 onDismiss()
