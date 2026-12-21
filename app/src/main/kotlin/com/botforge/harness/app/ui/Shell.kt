@@ -163,10 +163,10 @@ private fun AdaptiveShell() {
                             ChatThread(
                                 sessionId = sessionId,
                                 onOpenToolInspector = { callId ->
-                                    LocalViewModel.current.openInspector(InspectorTab.TOOL_TRACE, callId)
+                                    vm.openInspector(InspectorTab.TOOL_TRACE, callId)
                                 },
                                 onOpenMemoryInspector = { ids ->
-                                    LocalViewModel.current.openInspector(InspectorTab.MEMORY, memoryIds = ids)
+                                    vm.openInspector(InspectorTab.MEMORY, memoryIds = ids)
                                 },
                             )
                         }
@@ -219,10 +219,10 @@ private fun AdaptiveShell() {
                                 ChatThread(
                                     sessionId = sessionId,
                                     onOpenToolInspector = { callId ->
-                                        LocalViewModel.current.openInspector(InspectorTab.TOOL_TRACE, callId)
+                                        vm.openInspector(InspectorTab.TOOL_TRACE, callId)
                                     },
                                     onOpenMemoryInspector = { ids ->
-                                        LocalViewModel.current.openInspector(InspectorTab.MEMORY, memoryIds = ids)
+                                        vm.openInspector(InspectorTab.MEMORY, memoryIds = ids)
                                     },
                                 )
                             }
@@ -238,7 +238,7 @@ private fun AdaptiveShell() {
                             .clickable { vm.closeInspector() },
                     )
                     InspectorPane(
-                        onClose = { LocalViewModel.current.closeInspector() },
+                        onClose = { vm.closeInspector() },
                         modifier = Modifier
                             .width(340.dp)
                             .align(Alignment.CenterEnd),

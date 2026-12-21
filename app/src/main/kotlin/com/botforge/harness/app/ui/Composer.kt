@@ -2,12 +2,7 @@ package com.botforge.harness.app.ui
 
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.scaleIn
-import androidx.compose.animation.scaleOut
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -63,7 +58,6 @@ fun Composer(sessionId: String) {
     val store = LocalChatStore.current
     val vm = LocalViewModel.current
     val colors = LocalBotForgeColors.current
-    val reduced = LocalReducedMotion.current
     val text = store.composerText.value
     val activeRun = store.activeRuns(sessionId).firstOrNull()
     val running = activeRun != null
@@ -237,23 +231,14 @@ fun Composer(sessionId: String) {
                     },
                 contentAlignment = Alignment.Center,
             ) {
-                AnimatedVisibility(
-                    visible = running,
-                    enter = fadeIn() + scaleIn(Motion.fab(reduced)),
-                    exit = fadeOut() + scaleOut(Motion.fab(reduced)),
-                ) {
+                if (running) {
                     Icon(
                         imageVector = Icons.Default.Stop,
                         contentDescription = "Stop",
                         tint = colors.danger,
                         modifier = Modifier.size(20.dp),
                     )
-                }
-                AnimatedVisibility(
-                    visible = !running,
-                    enter = fadeIn() + scaleIn(Motion.fab(reduced)),
-                    exit = fadeOut() + scaleOut(Motion.fab(reduced)),
-                ) {
+                } else {
                     Icon(
                         imageVector = Icons.Default.Send,
                         contentDescription = "Send",
