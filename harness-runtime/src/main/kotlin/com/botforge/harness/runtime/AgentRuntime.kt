@@ -278,6 +278,7 @@ class DefaultAgentRuntime(
                 )
             )
             trace.memory(elapsedMs(memoryStartNanos))
+            trace.prompt(contextOutcome.result.renderedPrompt.length)
             if (!contextOutcome.accepted) {
                 return RunResult.Failed(
                     IllegalStateException(
@@ -333,7 +334,7 @@ class DefaultAgentRuntime(
             val modelStartNanos = System.nanoTime()
             val streamFailed = try {
                 try {
-                    collectModelStream(modelRequest, request, events, textBuffer, toolCalls)
+                    collectModelStream(modelRequest, request, events, textBuffer, toolCalls, trace, modelStartNanos)
                     false
                 } catch (timeout: TimeoutCancellationException) {
                     currentCoroutineContext().ensureActive()
@@ -504,6 +505,8 @@ class DefaultAgentRuntime(
         events: MutableSharedFlow<AgentEvent>,
         textBuffer: StringBuilder,
         toolCalls: MutableList<ToolCall>,
+        trace: RunTraceRecorder,
+        modelStartNanos: Long,
     ) {
         val runId = request.runId
         val budget = modelTimeoutMs.takeIf { it > 0 } ?: DEFAULT_MODEL_TIMEOUT_MS
@@ -515,6 +518,7 @@ class DefaultAgentRuntime(
                         if (!streaming) {
                             streaming = true
                             transition(events, request, TurnState.STREAMING)
+                            trace.firstToken(elapsedMs(modelStartNanos))
                         }
                         textBuffer.append(event.text)
                         publish(events, request, AgentEvent.ModelDelta(runId, event.text))
@@ -789,6 +793,8 @@ class DefaultAgentRuntime(
         private var memoryRetrievalMs: Long = 0L
         private var modelMs: Long = 0L
         private var toolMs: Long = 0L
+        private var ttftMs: Long = 0L
+        private var promptChars: Int = 0
 
         fun queue(ms: Long) {
             queueMs += ms
@@ -804,6 +810,15 @@ class DefaultAgentRuntime(
 
         fun tool(ms: Long) {
             toolMs += ms
+        }
+
+        fun firstToken(ms: Long) {
+            if (ttftMs > 0L) return
+            ttftMs = ms
+        }
+
+        fun prompt(chars: Int) {
+            promptChars = chars
         }
 
         fun finish(outcome: RunResult) {
@@ -830,6 +845,8 @@ class DefaultAgentRuntime(
                         is RunResult.Failed -> TRACE_STATUS_FAILED
                         is RunResult.RequiresApproval -> TRACE_STATUS_REQUIRES_APPROVAL
                     },
+                    ttftMs = ttftMs,
+                    promptChars = promptChars,
                 )
                 sink.record(entry)
             }

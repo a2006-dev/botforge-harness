@@ -19,6 +19,8 @@ data class RunTraceEntry(
     val outputTokens: Int,
     val estimatedCostUsd: Double,
     val finalStatus: String,
+    val ttftMs: Long = 0L,
+    val promptChars: Int = 0,
 )
 
 interface RunTraceSink {
@@ -49,6 +51,8 @@ class JsonlTraceStore(private val file: Path) : RunTraceSink {
             "outputTokens" to JsonPrimitive(entry.outputTokens),
             "estimatedCostUsd" to JsonPrimitive(entry.estimatedCostUsd),
             "finalStatus" to JsonPrimitive(entry.finalStatus),
+            "ttftMs" to JsonPrimitive(entry.ttftMs),
+            "promptChars" to JsonPrimitive(entry.promptChars),
         )
     ).toString()
 }

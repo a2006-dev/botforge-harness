@@ -29,6 +29,7 @@ import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.int
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.long
 import java.nio.file.Files
@@ -123,6 +124,11 @@ class TraceStoreTest {
                 assertTrue(value >= 0L, "$field was $value")
             }
             assertEquals(0L, parsed.getValue("toolMs").jsonPrimitive.long)
+            val ttft = assertNotNull(parsed["ttftMs"], "missing field ttftMs").jsonPrimitive.long
+            assertTrue(ttft >= 0L, "ttftMs was $ttft")
+            val promptChars = assertNotNull(parsed["promptChars"], "missing field promptChars").jsonPrimitive.int
+            assertTrue(promptChars >= 0, "promptChars was $promptChars")
+            assertEquals(7, promptChars)
         } finally {
             Files.deleteIfExists(file)
         }
