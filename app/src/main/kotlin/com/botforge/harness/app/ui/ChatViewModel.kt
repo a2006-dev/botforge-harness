@@ -16,6 +16,7 @@ import com.botforge.harness.app.PluginMarketActivity
 import com.botforge.harness.core.AgentEvent
 import com.botforge.harness.core.ApprovalRequest
 import com.botforge.harness.core.ApprovalResult
+import com.botforge.harness.core.Attachment
 import com.botforge.harness.core.ChatType
 import com.botforge.harness.core.InboundMessage
 import com.botforge.harness.core.PlatformRole
@@ -198,6 +199,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
                 streaming = true,
             )
         )
+        val pendingAttachments: List<UiAttachment> = store.attachments.toList()
         store.attachments.clear()
         val runId = UUID.randomUUID().toString()
         store.runsById[runId] = UiRun(
@@ -208,7 +210,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
             startedAt = System.currentTimeMillis(),
         )
         store.updateMessage(assistantMessageId) { it.copy(runId = runId) }
-        launchRun(activeHolder, session, sessionId, text, userMessageId, assistantMessageId, runId)
+        launchRun(activeHolder, session, sessionId, text, userMessageId, assistantMessageId, runId, pendingAttachments)
     }
 
     private fun launchRun(
@@ -219,6 +221,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
         userMessageId: String,
         assistantMessageId: String,
         runId: String,
+        attachments: List<UiAttachment>,
     ) {
         viewModelScope.launch(Dispatchers.IO) {
             val request = RunRequest(
@@ -233,6 +236,15 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
                         roles = setOf(PlatformRole.OWNER),
                         isOwner = true,
                     ),
+                    attachments = attachments.map { ui ->
+                        Attachment(
+                            id = ui.id,
+                            kind = attachmentKind(ui.mimeType),
+                            uri = ui.uri,
+                            mimeType = ui.mimeType,
+                            sizeBytes = ui.sizeBytes,
+                        )
+                    },
                 ),
                 runId = runId,
             )
@@ -259,6 +271,16 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
             withTimeoutOrNull(OBSERVE_DRAIN_MS) { observeJob.join() }
             observeJob.cancel()
             if (result != null) onRunResult(runId, assistantMessageId, sessionId, session, text, result)
+        }
+    }
+
+    private fun attachmentKind(mimeType: String?): String {
+        val type = mimeType?.trim().orEmpty()
+        return when {
+            type.startsWith("image/") -> "image"
+            type.startsWith("audio/") -> "audio"
+            type.startsWith("video/") -> "video"
+            else -> "file"
         }
     }
 
