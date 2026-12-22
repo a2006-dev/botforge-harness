@@ -38,6 +38,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.scale
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
@@ -222,6 +223,7 @@ fun Composer(sessionId: String) {
                 modifier = Modifier
                     .size(40.dp)
                     .scale(sendScale)
+                    .alpha(if (running || text.isNotBlank()) 1f else 0.38f)
                     .background(
                         if (running) colors.danger.copy(alpha = 0.18f) else colors.accent,
                         CircleShape,
@@ -242,7 +244,7 @@ fun Composer(sessionId: String) {
                     Icon(
                         imageVector = Icons.Default.Send,
                         contentDescription = "Send",
-                        tint = colors.textPrimary,
+                        tint = colors.onAccent,
                         modifier = Modifier.size(20.dp),
                     )
                 }

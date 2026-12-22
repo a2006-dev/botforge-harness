@@ -44,6 +44,9 @@ import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.collect
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -80,6 +83,26 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
 
     private val eventStreamCursors = ConcurrentHashMap<String, Long>()
 
+    private val configuredModelName = MutableStateFlow<String?>(null)
+
+    val configuredModel: StateFlow<String?> = configuredModelName.asStateFlow()
+
+    fun connectionStatus(sessionId: String): ConnectionStatus {
+        val model = store.configuredModel.value
+        if (model.isNullOrBlank()) return ConnectionStatus.OfflineUnconfigured
+        val approval = store.approvals.firstOrNull { it.sessionId == sessionId }
+        if (approval != null) return ConnectionStatus.AwaitingApproval
+        val run = store.activeRuns(sessionId).firstOrNull()
+        val streaming = store.messagesById.values.any { it.streaming && it.sessionId == sessionId }
+        if (run != null) {
+            val tool = run.activeToolName
+            if (tool != null) return ConnectionStatus.RunningTool(tool, "")
+            return ConnectionStatus.Thinking
+        }
+        if (streaming) return ConnectionStatus.Thinking
+        return ConnectionStatus.Ready(model)
+    }
+
     private val permissionListener = object : Shizuku.OnRequestPermissionResultListener {
         override fun onRequestPermissionResult(requestCode: Int, grantResult: Int) {
             if (requestCode != SHIZUKU_REQUEST_CODE) return
@@ -92,6 +115,15 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
         runCatching { Shizuku.addRequestPermissionResultListener(permissionListener) }
         store.themeMode.value = ThemeMode.DARK
         store.shizukuStatus.value = ""
+        holder?.refreshConfiguredModel()
+        holder?.configuredModelName?.let { flow ->
+            viewModelScope.launch(Dispatchers.Main) {
+                flow.collect { value ->
+                    configuredModelName.value = value
+                    store.configuredModel.value = value
+                }
+            }
+        }
         bootstrapSession()
         viewModelScope.launch(Dispatchers.Default) {
             while (isActive) {
@@ -837,7 +869,12 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
     fun loadModelSettings(): ModelSettings = holder?.settings?.loadModel() ?: ModelSettings()
 
     fun saveModelSettings(settings: ModelSettings) {
-        holder?.settings?.saveModel(settings)
+        val currentHolder = holder
+        currentHolder?.settings?.saveModel(settings)
+        currentHolder?.refreshConfiguredModel()
+        val resolved = runCatching { currentHolder?.settings?.toResolvedConfig(settings)?.modelName }.getOrNull()
+        configuredModelName.value = resolved
+        store.configuredModel.value = resolved
         store.snackbarMessage.value = "Saved"
     }
 

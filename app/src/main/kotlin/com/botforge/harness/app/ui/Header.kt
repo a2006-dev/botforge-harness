@@ -2,6 +2,7 @@ package com.botforge.harness.app.ui
 
 import android.content.Intent
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -14,11 +15,12 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ArrowBack
-import androidx.compose.material.icons.filled.Menu
+import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.Text
@@ -55,9 +57,6 @@ fun TopHeader(
     val colors = LocalBotForgeColors.current
     val context = LocalContext.current
     val session = store.sessionsById[sessionId]
-    val run = store.activeRuns(sessionId).firstOrNull()
-    val approval = store.approvals.firstOrNull { it.sessionId == sessionId }
-    val streaming = store.messagesById.values.any { it.streaming && it.sessionId == sessionId }
     var menuOpen by remember { mutableStateOf(false) }
     var memoryFlash by remember { mutableStateOf(false) }
     LaunchedEffect(store.memoryUpdatedAt.value) {
@@ -67,13 +66,22 @@ fun TopHeader(
             memoryFlash = false
         }
     }
-    val subtitle = when {
-        approval != null -> "Awaiting approval"
-        run != null && run.activeToolName != null ->
-            "Running ${run.activeToolName} (${run.toolIndex}/${run.toolTotal})"
-        run != null || streaming -> "Thinking…"
-        memoryFlash -> "Memory updated"
-        else -> "Online"
+    val status = vm.connectionStatus(sessionId)
+    val subtitle = when (status) {
+        is ConnectionStatus.AwaitingApproval -> "Awaiting approval"
+        is ConnectionStatus.RunningTool -> "Running ${status.name}"
+        is ConnectionStatus.Thinking -> "Thinking…"
+        is ConnectionStatus.Error -> status.message
+        is ConnectionStatus.Ready -> if (memoryFlash) "Memory updated" else status.modelName
+        is ConnectionStatus.MemoryUpdated -> "Memory updated"
+        is ConnectionStatus.OfflineUnconfigured -> "Offline · tap to configure"
+    }
+    val subtitleColor = when (status) {
+        is ConnectionStatus.AwaitingApproval -> colors.warning
+        is ConnectionStatus.OfflineUnconfigured -> colors.danger
+        is ConnectionStatus.Error -> colors.danger
+        is ConnectionStatus.Ready -> colors.textSecondary
+        else -> colors.accent
     }
     Row(
         modifier = modifier
@@ -123,13 +131,12 @@ fun TopHeader(
             )
             Text(
                 text = subtitle,
-                color = when (subtitle) {
-                    "Awaiting approval" -> colors.warning
-                    "Online" -> colors.textSecondary
-                    else -> colors.accent
-                },
+                color = subtitleColor,
                 style = BotForgeType.metric,
                 maxLines = 1,
+                modifier = Modifier.clickable(enabled = status is ConnectionStatus.OfflineUnconfigured) {
+                    store.settingsOpen.value = true
+                },
             )
         }
         IconButton(onClick = onSearch, modifier = Modifier.size(40.dp)) {
@@ -147,7 +154,7 @@ fun TopHeader(
             modifier = Modifier.size(40.dp),
         ) {
             Icon(
-                imageVector = Icons.Default.Menu,
+                imageVector = Icons.Outlined.Info,
                 contentDescription = "Toggle inspector",
                 tint = if (store.inspectorOpen.value) colors.accent else colors.textSecondary,
                 modifier = Modifier.size(20.dp),
@@ -185,20 +192,6 @@ fun TopHeader(
                     },
                 )
                 DropdownMenuItem(
-                    text = { Text("Start Harness Service") },
-                    onClick = {
-                        menuOpen = false
-                        vm.startHarnessService()
-                    },
-                )
-                DropdownMenuItem(
-                    text = { Text("Request Shizuku permission") },
-                    onClick = {
-                        menuOpen = false
-                        vm.requestShizukuPermission()
-                    },
-                )
-                DropdownMenuItem(
                     text = { Text("Theme: ${store.themeMode.value.name.lowercase()}") },
                     onClick = {
                         menuOpen = false
@@ -210,6 +203,26 @@ fun TopHeader(
                     onClick = {
                         menuOpen = false
                         if (store.inspectorOpen.value) vm.closeInspector() else vm.openInspector(InspectorTab.TOOL_TRACE)
+                    },
+                )
+                HorizontalDivider(color = colors.borderSubtle)
+                DropdownMenuItem(
+                    text = { Text("Developer", color = colors.textMuted) },
+                    enabled = false,
+                    onClick = {},
+                )
+                DropdownMenuItem(
+                    text = { Text("Start Harness Service") },
+                    onClick = {
+                        menuOpen = false
+                        vm.startHarnessService()
+                    },
+                )
+                DropdownMenuItem(
+                    text = { Text("Request Shizuku permission") },
+                    onClick = {
+                        menuOpen = false
+                        vm.requestShizukuPermission()
                     },
                 )
             }

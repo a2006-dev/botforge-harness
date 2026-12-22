@@ -32,6 +32,9 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.launch
 import java.net.URLEncoder
@@ -67,6 +70,20 @@ class HarnessHolder(context: Context) {
         }
 
     val settings: HarnessSettings = HarnessSettings(appContext)
+
+    private val configuredModelDelegate: Lazy<String?> = lazy(LazyThreadSafetyMode.SYNCHRONIZED) {
+        settings.toResolvedConfig(settings.loadModel())?.modelName
+    }
+
+    private val configuredModel = MutableStateFlow<String?>(null)
+
+    val configuredModelName: StateFlow<String?> = configuredModel.asStateFlow()
+
+    fun refreshConfiguredModel() {
+        configuredModel.value = runCatching {
+            settings.toResolvedConfig(settings.loadModel())?.modelName
+        }.getOrNull()
+    }
 
     @Volatile
     private var memoryAdapterRef: MemoryEngineAdapter? = null

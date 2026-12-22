@@ -76,6 +76,21 @@ fun BotForgeApp(vm: ChatViewModel) {
                         }
                     },
             ) {
+                if (store.drawerOpen.value) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .background(androidx.compose.ui.graphics.Color.Black.copy(alpha = 0.45f))
+                            .clickable { store.drawerOpen.value = false },
+                    )
+                    Box(
+                        modifier = Modifier
+                            .fillMaxHeight()
+                            .width(300.dp),
+                    ) {
+                        NavigationDrawerContent(onClose = { store.drawerOpen.value = false })
+                    }
+                }
                 AdaptiveShell()
                 store.snackbarMessage.value?.let { message ->
                     Box(
@@ -127,7 +142,10 @@ private fun AdaptiveShell() {
                         .width(railWidth)
                         .fillMaxHeight(),
                 ) {
-                    ThreadListPane(onOpenThread = { id -> store.activeSessionId.value = id })
+                    ThreadListPane(onOpenThread = { id ->
+                        vm.selectSession(id)
+                        store.activeSessionId.value = id
+                    })
                 }
                 Box(
                     modifier = Modifier
@@ -198,7 +216,10 @@ private fun AdaptiveShell() {
             Box(modifier = Modifier.fillMaxSize()) {
                 Row(modifier = Modifier.fillMaxSize()) {
                     ThreadListPane(
-                        onOpenThread = { id -> store.activeSessionId.value = id },
+                        onOpenThread = { id ->
+                            vm.selectSession(id)
+                            store.activeSessionId.value = id
+                        },
                         modifier = Modifier.width(260.dp),
                     )
                     Column(modifier = Modifier.weight(1f)) {

@@ -19,6 +19,16 @@ enum class ThemeMode { DARK, LIGHT, SYSTEM }
 
 enum class MobileScreen { LIST, CHAT, INSPECTOR }
 
+sealed interface ConnectionStatus {
+    data object OfflineUnconfigured : ConnectionStatus
+    data class Ready(val modelName: String) : ConnectionStatus
+    data object Thinking : ConnectionStatus
+    data class RunningTool(val name: String, val detail: String) : ConnectionStatus
+    data object AwaitingApproval : ConnectionStatus
+    data class Error(val message: String) : ConnectionStatus
+    data object MemoryUpdated : ConnectionStatus
+}
+
 data class UiToolCall(
     val callId: String,
     val name: String,
@@ -144,6 +154,12 @@ class ChatStore {
     val settingsOpen = mutableStateOf(false)
 
     val mobileScreen = mutableStateOf(MobileScreen.LIST)
+
+    val drawerOpen = mutableStateOf(false)
+
+    val setupBannerDismissed = mutableStateOf(false)
+
+    val configuredModel = mutableStateOf<String?>(null)
 
     val focusedToolCallId = mutableStateOf<String?>(null)
 

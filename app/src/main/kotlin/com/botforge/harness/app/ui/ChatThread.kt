@@ -2,19 +2,23 @@ package com.botforge.harness.app.ui
 
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ArrowDownward
@@ -32,6 +36,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.scale
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -46,6 +51,7 @@ fun ChatThread(
     val vm = LocalViewModel.current
     val colors = LocalBotForgeColors.current
     val reduced = LocalReducedMotion.current
+    val session = store.sessionsById[sessionId]
     val messageIds = store.messageIds(sessionId)
     val messages = messageIds.mapNotNull { store.messagesById[it] }
     val reversed = remember(messages) { messages.reversed() }
@@ -102,15 +108,82 @@ fun ChatThread(
                 }
             }
             if (messages.isEmpty()) {
-                Box(
-                    modifier = Modifier.fillMaxSize(),
-                    contentAlignment = Alignment.Center,
+                Column(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(24.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.Center,
                 ) {
+                    Box(
+                        modifier = Modifier
+                            .size(56.dp)
+                            .background(colors.accent.copy(alpha = 0.22f), CircleShape),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Text(
+                            text = "BF",
+                            color = colors.accent,
+                            style = BotForgeType.title.copy(fontWeight = FontWeight.Bold),
+                        )
+                    }
+                    Spacer(Modifier.height(12.dp))
                     Text(
-                        text = "No messages yet. Say something to your agent.",
-                        color = colors.textMuted,
-                        style = BotForgeType.body,
+                        text = session?.title ?: "BotForge",
+                        color = colors.textPrimary,
+                        style = BotForgeType.headerTitle,
                     )
+                    Spacer(Modifier.height(4.dp))
+                    Text(
+                        text = when (val status = vm.connectionStatus(sessionId)) {
+                            is ConnectionStatus.OfflineUnconfigured -> "No provider configured"
+                            is ConnectionStatus.Ready -> status.modelName
+                            else -> "Online"
+                        },
+                        color = colors.textSecondary,
+                        style = BotForgeType.metric,
+                    )
+                    Spacer(Modifier.height(16.dp))
+                    val starterPrompts = listOf(
+                        "Summarize what you can do",
+                        "List my recent tasks",
+                        "Search the web for latest news",
+                    )
+                    starterPrompts.forEach { prompt ->
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(vertical = 3.dp)
+                                .background(colors.surfaceElevated, RoundedCornerShape(12.dp))
+                                .border(1.dp, colors.borderSubtle, RoundedCornerShape(12.dp))
+                                .clickable {
+                                    store.composerText.value = prompt
+                                    store.composerFocusTick.value = store.composerFocusTick.value + 1
+                                }
+                                .padding(horizontal = 12.dp, vertical = 10.dp),
+                        ) {
+                            Text(
+                                text = prompt,
+                                color = colors.textPrimary,
+                                style = BotForgeType.threadPreview,
+                            )
+                        }
+                    }
+                    if (vm.connectionStatus(sessionId) is ConnectionStatus.OfflineUnconfigured) {
+                        Spacer(Modifier.height(10.dp))
+                        Box(
+                            modifier = Modifier
+                                .background(colors.accent, RoundedCornerShape(16.dp))
+                                .clickable { store.settingsOpen.value = true }
+                                .padding(horizontal = 16.dp, vertical = 8.dp),
+                        ) {
+                            Text(
+                                text = "Configure Model",
+                                color = colors.onAccent,
+                                style = BotForgeType.metric.copy(fontWeight = FontWeight.SemiBold),
+                            )
+                        }
+                    }
                 }
             } else {
                 LazyColumn(
@@ -187,7 +260,7 @@ fun ChatThread(
                         ) {
                             Text(
                                 text = streamingCount.toString(),
-                                color = colors.canvas,
+                                color = colors.onAccent,
                                 style = BotForgeType.timestamp,
                             )
                         }
