@@ -5,6 +5,11 @@ import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.booleanOrNull
+import kotlinx.serialization.json.intOrNull
+import kotlinx.serialization.json.jsonArray
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
 
 const val EVENT_SCHEMA_VERSION: Int = 1
 
@@ -150,6 +155,135 @@ private fun runResultPayload(result: RunResult): JsonObject = when (result) {
         put("toolName", JsonPrimitive(result.approval.toolName))
         put("prompt", JsonPrimitive(result.approval.prompt))
     }
+}
+
+fun HarnessEventEnvelope.toAgentEvent(): AgentEvent? = when (type) {
+    "run.started" -> runCatching {
+        val body = payload.jsonObject
+        AgentEvent.RunStarted(
+            body.string("runId"),
+            sessionFrom(body.getValue("session").jsonObject),
+        )
+    }.getOrNull()
+    "model.delta" -> runCatching {
+        val body = payload.jsonObject
+        AgentEvent.ModelDelta(body.string("runId"), body.string("text"))
+    }.getOrNull()
+    "tool.requested" -> runCatching {
+        val body = payload.jsonObject
+        val call = ToolCall(
+            callId = body.string("callId"),
+            name = body.string("toolName"),
+            arguments = body.getValue("arguments").jsonObject,
+        )
+        AgentEvent.ToolRequested(body.string("runId"), call)
+    }.getOrNull()
+    "tool.finished" -> runCatching {
+        val body = payload.jsonObject
+        val result = toolResultFrom(
+            callId = body.string("callId"),
+            kind = body.string("kind"),
+            content = body.string("content"),
+        )
+        AgentEvent.ToolFinished(body.string("runId"), result)
+    }.getOrNull()
+    "message.produced" -> runCatching {
+        val body = payload.jsonObject
+        AgentEvent.MessageProduced(body.string("runId"), body.string("text"))
+    }.getOrNull()
+    "run.finished" -> runCatching {
+        val body = payload.jsonObject
+        val runId = body.string("runId")
+        runResultFrom(body.getValue("result").jsonObject)?.let { result ->
+            AgentEvent.RunFinished(runId, result)
+        }
+    }.getOrNull()
+    "context.compacted" -> runCatching {
+        val body = payload.jsonObject
+        AgentEvent.ContextCompacted(body.int("before"), body.int("after"))
+    }.getOrNull()
+    "approval.asked" -> runCatching {
+        val body = payload.jsonObject
+        AgentEvent.ApprovalAsked(body.string("approvalId"), body.string("toolName"))
+    }.getOrNull()
+    "approval.decided" -> runCatching {
+        val body = payload.jsonObject
+        val approvalId = body.string("approvalId")
+        val toolName = body.string("toolName")
+        approvalOutcomeFrom(body.string("outcome"))?.let { outcome ->
+            AgentEvent.ApprovalDecided(approvalId, toolName, outcome)
+        }
+    }.getOrNull()
+    "memory.injected" -> runCatching {
+        val body = payload.jsonObject
+        val memoryIds = body.getValue("memoryIds").jsonArray.map { it.jsonPrimitive.content }
+        AgentEvent.MemoryInjected(body.string("runId"), memoryIds, body.int("tokenCount"))
+    }.getOrNull()
+    "run.state_changed" -> runCatching {
+        val body = payload.jsonObject
+        val runId = body.string("runId")
+        val stateName = body.string("state")
+        TurnState.entries.firstOrNull { it.name == stateName }?.let { state ->
+            AgentEvent.StateChanged(runId, state)
+        }
+    }.getOrNull()
+    else -> null
+}
+
+private fun JsonObject.string(key: String): String = getValue(key).jsonPrimitive.content
+
+private fun JsonObject.int(key: String): Int =
+    getValue(key).jsonPrimitive.intOrNull ?: throw IllegalArgumentException("payload field is not an int: $key")
+
+private fun JsonObject.boolean(key: String): Boolean =
+    getValue(key).jsonPrimitive.booleanOrNull ?: throw IllegalArgumentException("payload field is not a boolean: $key")
+
+private fun sessionFrom(session: JsonObject): SessionKey {
+    val chatTypeName = session.string("chatType")
+    val chatType = ChatType.entries.firstOrNull { it.name == chatTypeName }
+        ?: throw IllegalArgumentException("unknown chat type: $chatTypeName")
+    return SessionKey(
+        platform = session.string("platform"),
+        botAccountId = session.string("botAccountId"),
+        chatType = chatType,
+        chatId = session.string("chatId"),
+    )
+}
+
+private fun toolResultFrom(callId: String, kind: String, content: String): ToolResult = when (kind) {
+    "success" -> ToolResult.Success(callId, content)
+    "failure" -> ToolResult.Failure(callId, content)
+    "progress" -> ToolResult.Progress(callId, content)
+    "denied" -> ToolResult.Denied(callId, content)
+    else -> throw IllegalArgumentException("unknown tool result kind: $kind")
+}
+
+private fun runResultFrom(result: JsonObject): RunResult? = when (val kind = result.string("kind")) {
+    "completed" -> RunResult.Completed(
+        finalText = result.string("finalText"),
+        tokenMeasurement = (result["tokenMeasurement"] as? JsonObject)?.let { encoded ->
+            TokenMeasurement(
+                inputTokens = encoded.int("inputTokens"),
+                outputTokens = encoded.int("outputTokens"),
+                totalTokens = encoded.int("totalTokens"),
+                estimated = encoded.boolean("estimated"),
+            )
+        },
+    )
+    "cancelled" -> RunResult.Cancelled(result.string("reason"))
+    "failed" -> RunResult.Failed(RuntimeException(result.string("error")))
+    "requires_approval" -> null
+    else -> throw IllegalArgumentException("unknown run result kind: $kind")
+}
+
+private fun approvalOutcomeFrom(name: String): ApprovalResult? = when (name) {
+    "allowed" -> ApprovalResult.Allowed
+    "allowed_once" -> ApprovalResult.AllowedOnce
+    "denied" -> ApprovalResult.Denied
+    "cancelled" -> ApprovalResult.Cancelled
+    "unavailable" -> ApprovalResult.Unavailable
+    "timeout" -> ApprovalResult.Timeout
+    else -> null
 }
 
 class EventJournal(private val capacity: Int = 512) {
