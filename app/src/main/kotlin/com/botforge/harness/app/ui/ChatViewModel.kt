@@ -18,6 +18,9 @@ import com.botforge.harness.core.ApprovalRequest
 import com.botforge.harness.core.ApprovalResult
 import com.botforge.harness.core.Attachment
 import com.botforge.harness.core.ChatType
+import com.botforge.harness.core.EVENT_SCHEMA_VERSION
+import com.botforge.harness.core.HarnessEventEnvelope
+import com.botforge.harness.core.HarnessJson
 import com.botforge.harness.core.InboundMessage
 import com.botforge.harness.core.PlatformRole
 import com.botforge.harness.core.PrivilegeTier
@@ -29,19 +32,36 @@ import com.botforge.harness.core.ToolCall
 import com.botforge.harness.core.ToolEffect
 import com.botforge.harness.core.ToolResult
 import com.botforge.harness.core.UserIdentity
+import com.botforge.harness.core.toAgentEvent
 import com.botforge.harness.memory.SessionScopeIds
+import com.botforge.harness.runtime.DefaultAgentRuntime
 import com.botforge.memory.MemoryCategory
 import com.botforge.memory.MemoryStatus
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
+import kotlinx.serialization.json.JsonNull
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.intOrNull
+import kotlinx.serialization.json.jsonPrimitive
+import kotlinx.serialization.json.longOrNull
 import rikka.shizuku.Shizuku
+import java.io.BufferedReader
+import java.io.BufferedWriter
+import java.io.InputStreamReader
+import java.io.OutputStreamWriter
+import java.net.InetSocketAddress
+import java.net.Socket
+import java.net.URI
 import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
 
@@ -57,6 +77,8 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
     private val buffers = ConcurrentHashMap<String, StringBuilder>()
 
     private val toolStartedAt = ConcurrentHashMap<String, Long>()
+
+    private val eventStreamCursors = ConcurrentHashMap<String, Long>()
 
     private val permissionListener = object : Shizuku.OnRequestPermissionResultListener {
         override fun onRequestPermissionResult(requestCode: Int, grantResult: Int) {
@@ -256,9 +278,24 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
                 return@launch
             }
             val observeJob: Job = launch(Dispatchers.Default) {
-                runCatching {
-                    holder.runtime.observe(handle.runId).collect { event ->
-                        onEvent(handle.runId, assistantMessageId, sessionId, event)
+                val streamed: Boolean = try {
+                    consumeEventStream(
+                        session = session,
+                        streamSessionId = DefaultAgentRuntime.sessionIdOf(session),
+                        runId = handle.runId,
+                        messageId = assistantMessageId,
+                        sessionId = sessionId,
+                    )
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (error: Throwable) {
+                    false
+                }
+                if (!streamed) {
+                    runCatching {
+                        holder.runtime.observe(handle.runId).collect { event ->
+                            onEvent(handle.runId, assistantMessageId, sessionId, event)
+                        }
                     }
                 }
             }
@@ -283,6 +320,97 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
             type.startsWith("video/") -> "video"
             else -> "file"
         }
+    }
+
+    private suspend fun consumeEventStream(
+        session: SessionKey,
+        streamSessionId: String,
+        runId: String,
+        messageId: String,
+        sessionId: String,
+    ): Boolean {
+        val activeHolder = holder ?: return false
+        var cursor = eventStreamCursors[streamSessionId] ?: 0L
+        val endpoint = activeHolder.eventStreamEndpointForRun(streamSessionId, cursor, runId) ?: return false
+        val socket = Socket()
+        try {
+            val uri = URI(endpoint)
+            val host = uri.host ?: return false
+            val port = if (uri.port > 0) uri.port else DEFAULT_HTTP_PORT
+            socket.soTimeout = EVENT_STREAM_READ_TIMEOUT_MS
+            socket.connect(InetSocketAddress(host, port), EVENT_STREAM_CONNECT_TIMEOUT_MS)
+            val writer = BufferedWriter(OutputStreamWriter(socket.getOutputStream(), Charsets.UTF_8))
+            val path = uri.rawPath?.takeIf { it.isNotEmpty() } ?: "/"
+            val query = uri.rawQuery
+            val target = if (query.isNullOrEmpty()) path else "$path?$query"
+            writer.write("GET $target HTTP/1.1\r\n")
+            writer.write("Host: $host:$port\r\n")
+            writer.write("Accept: text/event-stream\r\n")
+            if (cursor > 0L) writer.write("Last-Event-ID: $cursor\r\n")
+            writer.write("Connection: keep-alive\r\n")
+            writer.write("\r\n")
+            writer.flush()
+            val reader = BufferedReader(InputStreamReader(socket.getInputStream(), Charsets.UTF_8))
+            val statusLine = reader.readLine() ?: return false
+            if (!statusLine.contains(" 200")) return false
+            while (true) {
+                val header = reader.readLine() ?: return false
+                if (header.isEmpty()) break
+            }
+            val data = StringBuilder()
+            var frameId: Long? = null
+            while (true) {
+                currentCoroutineContext().ensureActive()
+                val line = reader.readLine() ?: return false
+                if (line.isNotEmpty()) {
+                    when {
+                        line.startsWith(SSE_ID_PREFIX) -> {
+                            frameId = line.removePrefix(SSE_ID_PREFIX).trim().toLongOrNull()
+                        }
+                        line.startsWith(SSE_DATA_PREFIX) -> {
+                            if (data.isNotEmpty()) data.append('\n')
+                            data.append(line.removePrefix(SSE_DATA_PREFIX).removePrefix(" "))
+                        }
+                    }
+                    continue
+                }
+                val raw = data.toString()
+                data.setLength(0)
+                val fallbackSeq = frameId
+                frameId = null
+                if (raw.isBlank()) continue
+                val envelope = runCatching { decodeEventEnvelope(raw, fallbackSeq) }.getOrNull() ?: continue
+                if (envelope.seq > cursor) cursor = envelope.seq
+                eventStreamCursors[streamSessionId] = cursor
+                if (envelope.runId != runId) continue
+                val event = runCatching { envelope.toAgentEvent() }.getOrNull() ?: continue
+                onEvent(runId, messageId, sessionId, event)
+                if (event is AgentEvent.RunFinished) return true
+            }
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (error: Throwable) {
+            return false
+        } finally {
+            runCatching { socket.close() }
+        }
+    }
+
+    private fun decodeEventEnvelope(raw: String, fallbackSeq: Long?): HarnessEventEnvelope? {
+        val body = HarnessJson.parseToJsonElement(raw) as? JsonObject ?: return null
+        val seq = body["seq"]?.jsonPrimitive?.longOrNull ?: fallbackSeq ?: return null
+        val runId = body["runId"]?.jsonPrimitive?.contentOrNull ?: return null
+        val sessionId = body["sessionId"]?.jsonPrimitive?.contentOrNull ?: return null
+        val type = body["type"]?.jsonPrimitive?.contentOrNull ?: return null
+        return HarnessEventEnvelope(
+            schemaVersion = body["schemaVersion"]?.jsonPrimitive?.intOrNull ?: EVENT_SCHEMA_VERSION,
+            runId = runId,
+            sessionId = sessionId,
+            seq = seq,
+            ts = body["ts"]?.jsonPrimitive?.longOrNull ?: 0L,
+            type = type,
+            payload = body["payload"] ?: JsonNull,
+        )
     }
 
     private suspend fun onEvent(runId: String, messageId: String, sessionId: String, event: AgentEvent) {
@@ -842,5 +970,10 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
         const val SHIZUKU_GRANTED = "Shizuku permission granted"
         const val SHIZUKU_DENIED = "Shizuku permission denied"
         const val CANCELLED_REASON = "cancelled"
+        const val DEFAULT_HTTP_PORT = 80
+        const val EVENT_STREAM_CONNECT_TIMEOUT_MS = 5_000
+        const val EVENT_STREAM_READ_TIMEOUT_MS = 120_000
+        const val SSE_ID_PREFIX = "id:"
+        const val SSE_DATA_PREFIX = "data:"
     }
 }

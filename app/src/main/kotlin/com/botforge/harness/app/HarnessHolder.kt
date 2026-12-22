@@ -34,6 +34,7 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.launch
+import java.net.URLEncoder
 import java.util.concurrent.atomic.AtomicBoolean
 
 class HarnessHolder(context: Context) {
@@ -166,6 +167,13 @@ class HarnessHolder(context: Context) {
         val server = eventStreamServer ?: return null
         if (server.boundPort <= 0) return null
         return server.endpointFor(sessionId, afterSeq)
+    }
+
+    fun eventStreamEndpointForRun(sessionId: String, afterSeq: Long, runId: String): String? {
+        val base = eventStreamEndpoint(sessionId, afterSeq) ?: return null
+        if (runId.isBlank()) return base
+        val encoded = runCatching { URLEncoder.encode(runId, Charsets.UTF_8) }.getOrElse { runId }
+        return "$base&run_id=$encoded"
     }
 
     fun startEventStream() {
