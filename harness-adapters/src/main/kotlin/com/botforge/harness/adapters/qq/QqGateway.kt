@@ -171,9 +171,9 @@ class QqGateway(
                 frame(
                     OP_RESUME,
                     buildJsonObject {
-                        put("token", JsonPrimitive(token))
-                        put("session_id", JsonPrimitive(resumeSession))
-                        put("seq", JsonPrimitive(resumeSeq))
+                        this.put("token", JsonPrimitive(token))
+                        this.put("session_id", JsonPrimitive(resumeSession))
+                        this.put("seq", JsonPrimitive(resumeSeq))
                     },
                 ),
             )
@@ -183,11 +183,11 @@ class QqGateway(
                 frame(
                     OP_IDENTIFY,
                     buildJsonObject {
-                        put("token", JsonPrimitive(token))
-                        put("intents", JsonPrimitive(intents))
-                        put("shard", buildJsonArray {
-                            put(JsonPrimitive(0))
-                            put(JsonPrimitive(1))
+                        this.put("token", JsonPrimitive(token))
+                        this.put("intents", JsonPrimitive(intents))
+                        this.put("shard", buildJsonArray {
+                            this.add(JsonPrimitive(0))
+                            this.add(JsonPrimitive(1))
                         })
                     },
                 ),
@@ -260,8 +260,8 @@ class QqGateway(
 
     private fun frame(op: Int, data: JsonElement): String = HarnessJson.encode(
         buildJsonObject {
-            put("op", JsonPrimitive(op))
-            put("d", data)
+            this.put("op", JsonPrimitive(op))
+            this.put("d", data)
         },
     )
 

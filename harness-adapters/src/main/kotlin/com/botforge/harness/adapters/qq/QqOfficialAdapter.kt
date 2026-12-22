@@ -5,7 +5,6 @@ import com.botforge.harness.core.InboundMessage
 import com.botforge.harness.core.InboundMessageSource
 import com.botforge.harness.core.OutboundMessage
 import kotlinx.coroutines.channels.Channel
-import kotlinx.coroutines.channels.trySend
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.receiveAsFlow
 

@@ -230,7 +230,7 @@ class QqWebSocketConnection private constructor(
         fun open(uri: URI, connectTimeoutMs: Int = 10_000, readTimeoutMs: Int = 0): QqWebSocketConnection {
             val host = uri.host ?: throw IOException("uri has no host")
             val secure = uri.scheme?.lowercase() == "wss"
-            val port = when {
+            val port: Int = when {
                 uri.port > 0 -> uri.port
                 secure -> 443
                 else -> 80

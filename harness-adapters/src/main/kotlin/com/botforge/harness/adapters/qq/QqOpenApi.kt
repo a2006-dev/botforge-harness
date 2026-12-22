@@ -88,8 +88,8 @@ class QqOpenApi(
             if (cached != null && clock() < tokenExpiresAt) return cached
         }
         val body = buildJsonObject {
-            put("appId", JsonPrimitive(appId))
-            put("clientSecret", JsonPrimitive(clientSecret))
+            this.put("appId", JsonPrimitive(appId))
+            this.put("clientSecret", JsonPrimitive(clientSecret))
         }
         val response = http.exchange(
             QqHttpRequest(
@@ -168,11 +168,11 @@ class QqOpenApi(
         claim: QqReplyClaim?,
     ): QqSendResult {
         val body = buildJsonObject {
-            put("msg_type", JsonPrimitive(0))
-            put("content", JsonPrimitive(text))
-            claim?.messageId?.let { put("msg_id", JsonPrimitive(it)) }
-            claim?.eventId?.let { put("event_id", JsonPrimitive(it)) }
-            claim?.let { put("msg_seq", JsonPrimitive(it.msgSeq)) }
+            this.put("msg_type", JsonPrimitive(0))
+            this.put("content", JsonPrimitive(text))
+            claim?.messageId?.let { id -> this.put("msg_id", JsonPrimitive(id)) }
+            claim?.eventId?.let { id -> this.put("event_id", JsonPrimitive(id)) }
+            claim?.let { owned -> this.put("msg_seq", JsonPrimitive(owned.msgSeq)) }
         }
         val path = if (scope == QqReplyScope.GROUP) {
             "/v2/groups/${encode(channelId)}/messages"
@@ -203,7 +203,7 @@ class QqOpenApi(
             "POST",
             "/v2/groups/${encode(groupOpenid)}/batch_remove_members",
             buildJsonObject {
-                put("member_openids", buildJsonArray { memberOpenids.forEach { put(JsonPrimitive(it)) } })
+                this.put("member_openids", buildJsonArray { memberOpenids.forEach { element -> this.add(JsonPrimitive(element)) } })
             },
         )
 
@@ -219,8 +219,8 @@ class QqOpenApi(
             "POST",
             "/v2/groups/${encode(groupOpenid)}/member_blacklist",
             buildJsonObject {
-                put("op", JsonPrimitive(op))
-                put("member_openids", buildJsonArray { memberOpenids.forEach { put(JsonPrimitive(it)) } })
+                this.put("op", JsonPrimitive(op))
+                this.put("member_openids", buildJsonArray { memberOpenids.forEach { element -> this.add(JsonPrimitive(element)) } })
             },
         )
 
@@ -242,10 +242,10 @@ class QqOpenApi(
         "POST",
         "/v2/groups/${encode(groupOpenid)}/approval_join_request/${encode(memberOpenid)}",
         buildJsonObject {
-            put("op", JsonPrimitive(op))
-            put("join_request_id", JsonPrimitive(joinRequestId))
-            rejectReason?.let { put("reject_reason", JsonPrimitive(it)) }
-            if (addToMemberBlacklist) put("add_to_member_blacklist", JsonPrimitive(true))
+            this.put("op", JsonPrimitive(op))
+            this.put("join_request_id", JsonPrimitive(joinRequestId))
+            rejectReason?.let { reason -> this.put("reject_reason", JsonPrimitive(reason)) }
+            if (addToMemberBlacklist) this.put("add_to_member_blacklist", JsonPrimitive(true))
         },
     )
 
@@ -254,11 +254,11 @@ class QqOpenApi(
             "POST",
             "/v2/groups/${encode(groupOpenid)}/restrict_chat_setting",
             buildJsonObject {
-                put("members", buildJsonArray {
-                    memberOpenids.forEach {
-                        put(buildJsonObject {
-                            put("member_openid", JsonPrimitive(it))
-                            put("mute_until", JsonPrimitive(muteUntil))
+                this.put("members", buildJsonArray {
+                    memberOpenids.forEach { member ->
+                        this.add(buildJsonObject {
+                            this.put("member_openid", JsonPrimitive(member))
+                            this.put("mute_until", JsonPrimitive(muteUntil))
                         })
                     }
                 })
@@ -270,9 +270,9 @@ class QqOpenApi(
             "POST",
             "/v2/groups/${encode(groupOpenid)}/restrict_chat_setting",
             buildJsonObject {
-                put("members", buildJsonArray {
-                    memberOpenids.forEach {
-                        put(buildJsonObject { put("member_openid", JsonPrimitive(it)) })
+                this.put("members", buildJsonArray {
+                    memberOpenids.forEach { member ->
+                        this.add(buildJsonObject { this.put("member_openid", JsonPrimitive(member)) })
                     }
                 })
             },
@@ -285,7 +285,7 @@ class QqOpenApi(
             params = mapOf("cursor" to cursor, "limit" to limit.toString()),
         )
 
-    private fun encode(value: String): String = URLEncoder.encode(value, Charsets.UTF_8.name)
+    private fun encode(value: String): String = URLEncoder.encode(value, "UTF-8")
 
     private fun isRetryable(code: Int): Boolean =
         code in RETRYABLE_RANGE || code == RETRYABLE_MESSAGE_REJECTED
