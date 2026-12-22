@@ -241,7 +241,8 @@ class QqWebSocketConnection private constructor(
                 raw.connect(InetSocketAddress(host, port), connectTimeoutMs)
                 raw.soTimeout = readTimeoutMs
                 if (secure) {
-                    socket = SSLSocketFactory.getDefault().createSocket(raw, host, port, true)
+                    val factory = SSLSocketFactory.getDefault() as SSLSocketFactory
+                    socket = factory.createSocket(raw, host, port, true)
                 }
                 val key = QqWebSocketHandshake.key()
                 val output = socket.getOutputStream()
