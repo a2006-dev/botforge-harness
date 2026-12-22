@@ -172,7 +172,7 @@ class HarnessHolder(context: Context) {
     fun eventStreamEndpointForRun(sessionId: String, afterSeq: Long, runId: String): String? {
         val base = eventStreamEndpoint(sessionId, afterSeq) ?: return null
         if (runId.isBlank()) return base
-        val encoded = runCatching { URLEncoder.encode(runId, Charsets.UTF_8) }.getOrElse { runId }
+        val encoded = runCatching { URLEncoder.encode(runId, "UTF-8") }.getOrElse { runId }
         return "$base&run_id=$encoded"
     }
 
