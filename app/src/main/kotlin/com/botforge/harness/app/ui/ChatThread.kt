@@ -40,6 +40,7 @@ import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -49,6 +50,7 @@ fun ChatThread(
     sessionId: String,
     onOpenToolInspector: (String) -> Unit,
     onOpenMemoryInspector: (List<String>) -> Unit,
+    topInset: Dp = 0.dp,
 ) {
     val store = LocalChatStore.current
     val vm = LocalViewModel.current
@@ -193,7 +195,7 @@ fun ChatThread(
                     state = listState,
                     reverseLayout = true,
                     modifier = Modifier.fillMaxSize(),
-                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 12.dp),
+                    contentPadding = PaddingValues(horizontal = 12.dp, top = topInset + 12.dp, bottom = 12.dp),
                     verticalArrangement = Arrangement.spacedBy(0.dp),
                 ) {
                     items(reversedRows, key = { it.message.id }) { row ->

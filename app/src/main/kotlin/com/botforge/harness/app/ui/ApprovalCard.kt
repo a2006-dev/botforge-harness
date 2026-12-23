@@ -36,6 +36,8 @@ import androidx.compose.ui.input.key.isMetaPressed
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.botforge.harness.core.ApprovalResult
@@ -46,7 +48,12 @@ fun ApprovalCard(
     onDecide: (ApprovalResult) -> Unit,
 ) {
     val colors = LocalBotForgeColors.current
+    val haptic = LocalHapticFeedback.current
     val focusRequester = remember { FocusRequester() }
+    val decide: (ApprovalResult) -> Unit = { result ->
+        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+        onDecide(result)
+    }
     LaunchedEffect(approval.id) { runCatching { focusRequester.requestFocus() } }
     Row(
         modifier = Modifier
@@ -61,11 +68,11 @@ fun ApprovalCard(
                 if (event.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
                 when {
                     event.key == Key.Escape -> {
-                        onDecide(ApprovalResult.Denied)
+                        decide(ApprovalResult.Denied)
                         true
                     }
                     event.key == Key.Enter && (event.isCtrlPressed || event.isMetaPressed) -> {
-                        onDecide(ApprovalResult.Allowed)
+                        decide(ApprovalResult.Allowed)
                         true
                     }
                     else -> false
@@ -111,16 +118,16 @@ fun ApprovalCard(
                 horizontalArrangement = Arrangement.End,
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                TextButton(onClick = { onDecide(ApprovalResult.Denied) }) {
+                TextButton(onClick = { decide(ApprovalResult.Denied) }) {
                     Text("Deny", color = colors.danger)
                 }
                 Spacer(Modifier.width(6.dp))
-                OutlinedButton(onClick = { onDecide(ApprovalResult.AllowedOnce) }) {
+                OutlinedButton(onClick = { decide(ApprovalResult.AllowedOnce) }) {
                     Text("Approve for session")
                 }
                 Spacer(Modifier.width(6.dp))
                 Button(
-                    onClick = { onDecide(ApprovalResult.Allowed) },
+                    onClick = { decide(ApprovalResult.Allowed) },
                     colors = ButtonDefaults.buttonColors(containerColor = colors.accent),
                 ) {
                     Text("Approve")

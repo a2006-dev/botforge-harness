@@ -1,6 +1,10 @@
 package com.botforge.harness.app.ui
 
-import androidx.activity.compose.BackHandler
+import android.graphics.RenderEffect
+import android.graphics.Shader
+import android.os.Build
+import androidx.activity.compose.PredictiveBackHandler
+import androidx.annotation.RequiresApi
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.animateDpAsState
@@ -22,8 +26,9 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -35,7 +40,15 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.graphics.drawscope.clipRect
+import androidx.compose.ui.graphics.layer.GraphicsLayer
+import androidx.compose.ui.graphics.layer.drawLayer
+import androidx.compose.ui.graphics.rememberGraphicsLayer
+import androidx.compose.ui.graphics.asComposeRenderEffect
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.isAltPressed
@@ -46,9 +59,15 @@ import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.toIntSize
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 @Composable
 fun BotForgeApp(vm: ChatViewModel) {
@@ -296,18 +315,22 @@ private fun MobileShell(sessionId: String, onSearch: () -> Unit) {
     val vm = LocalViewModel.current
     val reduced = LocalReducedMotion.current
     val density = LocalDensity.current
+    val haptic = LocalHapticFeedback.current
     val scope = rememberCoroutineScope()
     val drag = remember { Animatable(0f) }
+    val thresholdHapticFired = remember { mutableStateOf(false) }
+    val backdropLayer = rememberGraphicsLayer()
     val screen = store.mobileScreen.value
-    BackHandler(enabled = screen != MobileScreen.LIST) {
-        when (screen) {
-            MobileScreen.INSPECTOR -> store.mobileScreen.value = MobileScreen.CHAT
-            MobileScreen.CHAT -> store.mobileScreen.value = MobileScreen.LIST
-            MobileScreen.LIST -> Unit
-        }
+    val backTarget = when (screen) {
+        MobileScreen.INSPECTOR -> MobileScreen.CHAT
+        MobileScreen.CHAT -> MobileScreen.LIST
+        MobileScreen.LIST -> MobileScreen.LIST
     }
     LaunchedEffect(screen) {
-        if (screen == MobileScreen.LIST) drag.snapTo(0f)
+        if (screen == MobileScreen.LIST) {
+            drag.snapTo(0f)
+            thresholdHapticFired.value = false
+        }
     }
     BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
         val widthPx = with(density) { maxWidth.toPx() }.coerceAtLeast(1f)
@@ -316,6 +339,45 @@ private fun MobileShell(sessionId: String, onSearch: () -> Unit) {
         val progress = (drag.value / widthPx).coerceIn(0f, 1f)
         val settle = remember(reduced) {
             spring<Float>(stiffness = SPRING_STIFFNESS, dampingRatio = SPRING_DAMPING)
+        }
+        PredictiveBackHandler(enabled = screen != MobileScreen.LIST) { events ->
+            var lastProgress = 0f
+            var received = false
+            try {
+                events.collect { event ->
+                    received = true
+                    lastProgress = event.progress.coerceIn(0f, 1f)
+                    val next = lastProgress * widthPx
+                    drag.snapTo(next)
+                    if (next >= closeThreshold && !thresholdHapticFired.value) {
+                        thresholdHapticFired.value = true
+                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                    } else if (next < closeThreshold) {
+                        thresholdHapticFired.value = false
+                    }
+                }
+            } catch (cancelled: CancellationException) {
+                withContext(NonCancellable) {
+                    drag.snapTo(0f)
+                    thresholdHapticFired.value = false
+                }
+                throw cancelled
+            }
+            if (!received) {
+                store.mobileScreen.value = backTarget
+                drag.snapTo(0f)
+                thresholdHapticFired.value = false
+                return@PredictiveBackHandler
+            }
+            val shouldClose = lastProgress * widthPx > closeThreshold
+            if (shouldClose) {
+                drag.animateTo(widthPx, settle)
+                store.mobileScreen.value = backTarget
+                drag.snapTo(0f)
+            } else {
+                drag.animateTo(0f, settle)
+            }
+            thresholdHapticFired.value = false
         }
         Box(modifier = Modifier.fillMaxSize()) {
             Box(
@@ -340,7 +402,14 @@ private fun MobileShell(sessionId: String, onSearch: () -> Unit) {
                         .draggable(
                             state = rememberDraggableState { delta ->
                                 scope.launch {
-                                    drag.snapTo((drag.value + delta).coerceIn(0f, widthPx))
+                                    val next = (drag.value + delta).coerceIn(0f, widthPx)
+                                    drag.snapTo(next)
+                                    if (next >= closeThreshold && !thresholdHapticFired.value) {
+                                        thresholdHapticFired.value = true
+                                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    } else if (next < closeThreshold) {
+                                        thresholdHapticFired.value = false
+                                    }
                                 }
                             },
                             orientation = Orientation.Horizontal,
@@ -349,10 +418,12 @@ private fun MobileShell(sessionId: String, onSearch: () -> Unit) {
                                     val shouldClose = drag.value > closeThreshold || velocity > velocityThreshold
                                     if (shouldClose) {
                                         drag.animateTo(widthPx, settle)
-                                        store.mobileScreen.value = MobileScreen.LIST
+                                        store.mobileScreen.value = backTarget
                                         drag.snapTo(0f)
+                                        thresholdHapticFired.value = false
                                     } else {
                                         drag.animateTo(0f, settle)
+                                        thresholdHapticFired.value = false
                                     }
                                 }
                             },
@@ -360,18 +431,24 @@ private fun MobileShell(sessionId: String, onSearch: () -> Unit) {
                 ) {
                     when (screen) {
                         MobileScreen.CHAT -> {
-                            Column(modifier = Modifier.fillMaxSize()) {
-                                TopHeader(
-                                    sessionId = sessionId,
-                                    showBack = true,
-                                    onBack = { store.mobileScreen.value = MobileScreen.LIST },
-                                    onOpenSettings = { store.settingsOpen.value = true },
-                                    onSearch = onSearch,
-                                )
+                            val headerInset = with(density) {
+                                WindowInsets.statusBars.getTop(density).toDp()
+                            } + HEADER_HEIGHT
+                            Box(modifier = Modifier.fillMaxSize()) {
                                 Box(
                                     modifier = Modifier
-                                        .fillMaxWidth()
-                                        .weight(1f),
+                                        .fillMaxSize()
+                                        .drawWithContent {
+                                            val source = this
+                                            backdropLayer.record(
+                                                density = this,
+                                                layoutDirection = layoutDirection,
+                                                size = size.toIntSize(),
+                                            ) {
+                                                source.drawContent()
+                                            }
+                                            drawLayer(backdropLayer)
+                                        },
                                 ) {
                                     ChatThread(
                                         sessionId = sessionId,
@@ -381,8 +458,19 @@ private fun MobileShell(sessionId: String, onSearch: () -> Unit) {
                                         onOpenMemoryInspector = { ids ->
                                             vm.openInspector(InspectorTab.MEMORY, memoryIds = ids)
                                         },
+                                        topInset = headerInset,
                                     )
                                 }
+                                TopHeader(
+                                    sessionId = sessionId,
+                                    showBack = true,
+                                    onBack = { store.mobileScreen.value = MobileScreen.LIST },
+                                    onOpenSettings = { store.settingsOpen.value = true },
+                                    onSearch = onSearch,
+                                    modifier = Modifier
+                                        .align(Alignment.TopStart)
+                                        .then(headerBackdropBlur(backdropLayer)),
+                                )
                             }
                         }
                         MobileScreen.INSPECTOR -> {
@@ -405,11 +493,29 @@ private fun MobileShell(sessionId: String, onSearch: () -> Unit) {
     }
 }
 
+private fun headerBackdropBlur(layer: GraphicsLayer): Modifier =
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) Modifier.blurredBackdrop(layer) else Modifier
+
+@RequiresApi(Build.VERSION_CODES.S)
+private fun Modifier.blurredBackdrop(layer: GraphicsLayer): Modifier =
+    drawBehind {
+        val radiusPx = BACKDROP_BLUR_RADIUS.toPx()
+        layer.renderEffect = RenderEffect
+            .createBlurEffect(radiusPx, radiusPx, Shader.TileMode.CLAMP)
+            .asComposeRenderEffect()
+        clipRect { drawLayer(layer) }
+        layer.renderEffect = null
+    }
+
 private val HANDLE_TARGET_WIDTH = 8.dp
 
 private val HAIRLINE_WIDTH = 1.dp
 
 private val INSPECTOR_WIDTH = 340.dp
+
+private val BACKDROP_BLUR_RADIUS = 24.dp
+
+private val HEADER_HEIGHT = 56.dp
 
 private const val LIST_PARALLAX = 0.25f
 

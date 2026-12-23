@@ -1,5 +1,6 @@
 package com.botforge.harness.app.ui
 
+import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
@@ -29,6 +30,7 @@ sealed interface ConnectionStatus {
     data object MemoryUpdated : ConnectionStatus
 }
 
+@Immutable
 data class UiToolCall(
     val callId: String,
     val name: String,
@@ -40,6 +42,7 @@ data class UiToolCall(
     val readOnly: Boolean,
 )
 
+@Immutable
 data class UiMessage(
     val id: String,
     val sessionId: String,
@@ -52,6 +55,7 @@ data class UiMessage(
     val runId: String? = null,
 )
 
+@Immutable
 data class UiRun(
     val runId: String,
     val sessionId: String,
@@ -64,6 +68,7 @@ data class UiRun(
     val errorText: String? = null,
 )
 
+@Immutable
 data class UiSession(
     val id: String,
     val session: SessionKey,
@@ -77,6 +82,7 @@ data class UiSession(
     val kind: SessionKind = SessionKind.AGENT,
 )
 
+@Immutable
 data class UiApproval(
     val id: String,
     val runId: String,
@@ -85,6 +91,7 @@ data class UiApproval(
     val sessionId: String,
 )
 
+@Immutable
 data class UiMemory(
     val id: String,
     val title: String,
@@ -97,6 +104,7 @@ data class UiMemory(
     val updatedAt: Long,
 )
 
+@Immutable
 data class UiAttachment(
     val id: String,
     val name: String,

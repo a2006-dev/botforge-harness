@@ -1,6 +1,7 @@
 package com.botforge.harness.app.ui
 
 import android.content.Intent
+import android.os.Build
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
@@ -34,8 +35,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawBehind
-import androidx.compose.ui.graphics.Brush
-import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -87,14 +88,23 @@ fun TopHeader(
     Row(
         modifier = modifier
             .fillMaxWidth()
+            .background(
+                colors.surface.copy(
+                    alpha = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                        HEADER_BLUR_TINT_ALPHA
+                    } else {
+                        HEADER_FALLBACK_TINT_ALPHA
+                    },
+                ),
+            )
             .statusBarsPadding()
             .height(56.dp)
-            .background(colors.surfaceTranslucent)
             .drawBehind {
+                val hairline = HEADER_HAIRLINE.toPx()
                 drawRect(
-                    brush = Brush.verticalGradient(
-                        colors = listOf(colors.surface.copy(alpha = 0.22f), Color.Transparent),
-                    ),
+                    color = colors.borderSubtle,
+                    topLeft = Offset(0f, size.height - hairline),
+                    size = Size(size.width, hairline),
                 )
             }
             .padding(horizontal = 8.dp),
@@ -233,3 +243,9 @@ fun TopHeader(
 }
 
 private const val MEMORY_FLASH_MS = 2500L
+
+private const val HEADER_BLUR_TINT_ALPHA = 0.82f
+
+private const val HEADER_FALLBACK_TINT_ALPHA = 0.90f
+
+private val HEADER_HAIRLINE = 1.dp

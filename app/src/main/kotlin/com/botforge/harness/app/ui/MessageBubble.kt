@@ -50,7 +50,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.TextStyle
@@ -75,6 +77,7 @@ fun MessageRow(
 ) {
     val store = LocalChatStore.current
     val colors = LocalBotForgeColors.current
+    val haptic = LocalHapticFeedback.current
     val isUser = message.role == UiRole.USER
     val streamedText = store.streamingText[message.id]
     val displayText = if (message.streaming && streamedText != null) streamedText else message.text
@@ -115,13 +118,17 @@ fun MessageRow(
                 if (message.toolCalls.isNotEmpty()) {
                     Column(modifier = Modifier.widthIn(max = 600.dp)) {
                         val calls = message.toolCalls.mapNotNull { store.toolCallsById[it] }
+                        val toggleWithHaptic: (String) -> Unit = { key ->
+                            haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                            onTogglePill(key)
+                        }
                         groupToolCalls(calls).forEach { group ->
                             if (group.size == 1) {
                                 val call = group.first()
                                 ToolPillRow(
                                     callId = call.callId,
                                     expanded = expandedKey == call.callId,
-                                    onToggle = { onTogglePill(call.callId) },
+                                    onToggle = { toggleWithHaptic(call.callId) },
                                     onOpenInspector = { onOpenInspector(call.callId) },
                                 )
                             } else {
@@ -130,9 +137,9 @@ fun MessageRow(
                                 ToolGroupPillRow(
                                     callIds = group.map { it.callId },
                                     expanded = expandedKey == groupKey || childExpanded != null,
-                                    onToggle = { onTogglePill(groupKey) },
+                                    onToggle = { toggleWithHaptic(groupKey) },
                                     childExpandedId = childExpanded,
-                                    onToggleChild = onTogglePill,
+                                    onToggleChild = toggleWithHaptic,
                                     onOpenInspector = onOpenInspector,
                                 )
                             }
