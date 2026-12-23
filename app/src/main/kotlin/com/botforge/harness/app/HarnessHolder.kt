@@ -25,6 +25,7 @@ import com.botforge.harness.runtime.HarnessAssembly
 import com.botforge.harness.runtime.HarnessConfig
 import com.botforge.harness.tools.shell.AppShellExecutor
 import com.botforge.harness.tools.shell.ShellExecutorFactoryImpl
+import com.botforge.memory.LocalHashEmbeddingProvider
 import com.botforge.memory.storage.android.AndroidMemoryDao
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -109,6 +110,7 @@ class HarnessHolder(context: Context) {
             modelId = modelId,
             modelContextWindow = DefaultAgentRuntime.DEFAULT_MODEL_WINDOW,
             gateway = gateway,
+            embeddingProvider = LocalHashEmbeddingProvider(),
         )
         val adapter = MemoryEngineAdapter(port, modelId)
         memoryAdapterRef = adapter
