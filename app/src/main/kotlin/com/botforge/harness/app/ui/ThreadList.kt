@@ -120,7 +120,7 @@ fun ThreadListPane(
             }
             IconButton(onClick = { vm.createThread() }, modifier = Modifier.size(44.dp)) {
                 Icon(
-                    imageVector = Icons.Outlined.EditSquare,
+                    imageVector = Icons.Outlined.Edit,
                     contentDescription = "New chat",
                     tint = colors.textSecondary,
                     modifier = Modifier.size(20.dp),
