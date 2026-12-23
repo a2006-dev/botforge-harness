@@ -100,7 +100,7 @@ class BpeTokenCounter(override val name: String = "bpe") : TokenCounter {
     }
 
     companion object {
-        private const val MAX_CHUNK = 1024
+        private const val MAX_CHUNK = 256
         private const val SEP = "\u0000"
 
         val MERGE_RULES: List<Pair<String, String>> = listOf(
