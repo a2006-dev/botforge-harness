@@ -195,7 +195,7 @@ fun ChatThread(
                     state = listState,
                     reverseLayout = true,
                     modifier = Modifier.fillMaxSize(),
-                    contentPadding = PaddingValues(horizontal = 12.dp, top = topInset + 12.dp, bottom = 12.dp),
+                    contentPadding = PaddingValues(start = 12.dp, top = topInset + 12.dp, end = 12.dp, bottom = 12.dp),
                     verticalArrangement = Arrangement.spacedBy(0.dp),
                 ) {
                     items(reversedRows, key = { it.message.id }) { row ->
