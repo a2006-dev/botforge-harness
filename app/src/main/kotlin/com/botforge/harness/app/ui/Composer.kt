@@ -48,6 +48,8 @@ import androidx.compose.ui.draw.scale
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.isShiftPressed
@@ -65,6 +67,7 @@ fun Composer(sessionId: String) {
     val store = LocalChatStore.current
     val vm = LocalViewModel.current
     val colors = LocalBotForgeColors.current
+    val haptic = LocalHapticFeedback.current
     val text = store.composerText.value
     val activeRun = store.activeRuns(sessionId).firstOrNull()
     val running = activeRun != null
@@ -262,6 +265,7 @@ fun Composer(sessionId: String) {
                     .alpha(if (canSend) 1f else 0.38f)
                     .background(sendColor, CircleShape)
                     .clickable(enabled = canSend) {
+                        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
                         if (running) vm.cancelActiveRun(sessionId) else vm.send()
                     },
                 contentAlignment = Alignment.Center,
