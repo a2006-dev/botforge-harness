@@ -88,7 +88,7 @@ fun MessageRow(
         bottomStart = if (isUser) 16.dp else if (groupedWithNext) 6.dp else 4.dp,
         bottomEnd = if (isUser) if (groupedWithNext) 6.dp else 4.dp else 16.dp,
     )
-    val blocks = remember(displayText) { MdParser.parse(displayText) }
+    val blocks = MdParser.cached(displayText)
     val showBubble = displayText.isNotBlank() || streaming
     Column(
         modifier = Modifier

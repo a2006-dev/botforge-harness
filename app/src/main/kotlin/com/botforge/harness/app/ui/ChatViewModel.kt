@@ -7,6 +7,7 @@ import android.net.Uri
 import android.provider.OpenableColumns
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import androidx.compose.runtime.withFrameNanos
 import com.botforge.harness.app.ApprovalActivity
 import com.botforge.harness.app.HarnessApplication
 import com.botforge.harness.app.HarnessHolder
@@ -133,9 +134,9 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
             }
         }
         bootstrapSession()
-        viewModelScope.launch(Dispatchers.Default) {
+        viewModelScope.launch(Dispatchers.Main) {
             while (isActive) {
-                delay(STREAM_FLUSH_INTERVAL_MS)
+                withFrameNanos { }
                 flushStreaming()
             }
         }
@@ -496,12 +497,10 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     private suspend fun flushStreaming() {
+        if (buffers.isEmpty()) return
         val snapshot = buffers.mapValues { (_, buffer) -> synchronized(buffer) { buffer.toString() } }
-        if (snapshot.isEmpty()) return
-        onMain {
-            snapshot.forEach { (messageId, text) ->
-                if (store.streamingText[messageId] != text) store.streamingText[messageId] = text
-            }
+        snapshot.forEach { (messageId, text) ->
+            if (store.streamingText[messageId] != text) store.streamingText[messageId] = text
         }
     }
 
@@ -1042,7 +1041,6 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
         const val SESSION_CHAT_ID = "local-chat"
         const val SESSION_USER_ID = "local-user"
         const val SESSION_USER_NAME = "本地用户"
-        const val STREAM_FLUSH_INTERVAL_MS = 16L
         const val APPROVAL_POLL_INTERVAL_MS = 1000L
         const val OBSERVE_DRAIN_MS = 150L
         const val HISTORY_LIMIT = 200

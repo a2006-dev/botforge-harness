@@ -11,6 +11,22 @@ sealed interface MdBlock {
 
 object MdParser {
 
+    private const val CACHE_LIMIT = 64
+
+    private val cache = object : LinkedHashMap<String, List<MdBlock>>(CACHE_LIMIT, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, List<MdBlock>>): Boolean =
+            size > CACHE_LIMIT
+    }
+
+    fun cached(source: String): List<MdBlock> {
+        synchronized(cache) {
+            cache[source]?.let { return it }
+        }
+        val parsed = parse(source)
+        synchronized(cache) { cache[source] = parsed }
+        return parsed
+    }
+
     fun parse(source: String): List<MdBlock> {
         val blocks = ArrayList<MdBlock>()
         val paragraph = StringBuilder()
