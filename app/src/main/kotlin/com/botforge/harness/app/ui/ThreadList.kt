@@ -30,7 +30,6 @@ import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.PushPin
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.VolumeOff
-import androidx.compose.material.icons.outlined.EditSquare
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -120,7 +119,7 @@ fun ThreadListPane(
             }
             IconButton(onClick = { vm.createThread() }, modifier = Modifier.size(44.dp)) {
                 Icon(
-                    imageVector = Icons.Outlined.Edit,
+                    imageVector = Icons.Default.Edit,
                     contentDescription = "New chat",
                     tint = colors.textSecondary,
                     modifier = Modifier.size(20.dp),
