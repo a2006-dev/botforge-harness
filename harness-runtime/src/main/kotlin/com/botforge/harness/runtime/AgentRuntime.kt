@@ -244,19 +244,38 @@ class DefaultAgentRuntime(
         val executedCalls: MutableMap<String, String> = mutableMapOf<String, String>()
         var lastCallSignature: String? = null
         var signatureRepeats: Int = 0
+        val warnedBudgets: MutableSet<String> = mutableSetOf()
         while (turn < maxTurns) {
             turn += 1
-            if (maxWallTimeMs > 0 && elapsedMs(runStartNanos) > maxWallTimeMs) {
-                return RunResult.Failed(IllegalStateException(WALL_TIME_EXCEEDED_REASON))
+            val elapsed = elapsedMs(runStartNanos)
+            if (maxWallTimeMs > 0 && elapsed > maxWallTimeMs) {
+                return budgetStopResult(lastText, WALL_TIME_EXCEEDED_REASON, tokenMeter.snapshot(runId))
             }
+            checkBudgetWarning(events, request, BUDGET_KIND_WALL_TIME, elapsed, maxWallTimeMs, warnedBudgets)
             val snapshot = tokenMeter.snapshot(runId)
             if (maxOutputTokensPerRun > 0 && snapshot.outputTokens > maxOutputTokensPerRun) {
-                return RunResult.Failed(IllegalStateException(OUTPUT_TOKEN_BUDGET_EXCEEDED_REASON))
+                return budgetStopResult(lastText, OUTPUT_TOKEN_BUDGET_EXCEEDED_REASON, snapshot)
             }
+            checkBudgetWarning(
+                events,
+                request,
+                BUDGET_KIND_OUTPUT_TOKENS,
+                snapshot.outputTokens.toLong(),
+                maxOutputTokensPerRun.toLong(),
+                warnedBudgets,
+            )
             val estimatedCost = estimateRunCostUsd(snapshot.inputTokens, snapshot.outputTokens)
             if (maxCostUsdPerRun > 0.0 && estimatedCost > maxCostUsdPerRun) {
-                return RunResult.Failed(IllegalStateException(COST_BUDGET_EXCEEDED_REASON))
+                return budgetStopResult(lastText, COST_BUDGET_EXCEEDED_REASON, snapshot)
             }
+            checkBudgetWarning(
+                events,
+                request,
+                BUDGET_KIND_COST,
+                (estimatedCost * BUDGET_COST_SCALE).toLong(),
+                (maxCostUsdPerRun * BUDGET_COST_SCALE).toLong(),
+                warnedBudgets,
+            )
             var systemPrompt = request.systemPrompt ?: systemPromptBuilder.build(
                 PromptContext(
                     session = session,
@@ -319,6 +338,14 @@ class DefaultAgentRuntime(
                 if (measurement.inputTokens > maxInputTokensPerRun) {
                     return RunResult.Failed(IllegalStateException(INPUT_TOKEN_BUDGET_EXCEEDED_REASON))
                 }
+                checkBudgetWarning(
+                    events,
+                    request,
+                    BUDGET_KIND_INPUT_TOKENS,
+                    measurement.inputTokens.toLong(),
+                    maxInputTokensPerRun.toLong(),
+                    warnedBudgets,
+                )
             }
             transition(events, request, TurnState.THINKING)
             val textBuffer = StringBuilder()
@@ -494,6 +521,30 @@ class DefaultAgentRuntime(
 
     private fun elapsedMs(startNanos: Long): Long =
         ((System.nanoTime() - startNanos) / 1_000_000L).coerceAtLeast(0L)
+
+    private suspend fun checkBudgetWarning(
+        events: MutableSharedFlow<AgentEvent>,
+        request: RunRequest,
+        kind: String,
+        used: Long,
+        limit: Long,
+        warned: MutableSet<String>,
+    ) {
+        if (limit <= 0L) return
+        if (used * BUDGET_WARNING_DENOMINATOR < limit * BUDGET_WARNING_NUMERATOR) return
+        if (!warned.add(kind)) return
+        publish(events, request, AgentEvent.BudgetWarning(request.runId, kind, used, limit))
+    }
+
+    private fun budgetStopResult(lastText: String, reason: String, snapshot: TokenMeasurement): RunResult =
+        if (lastText.isBlank()) {
+            RunResult.Failed(IllegalStateException(reason))
+        } else {
+            RunResult.Completed(
+                lastText + BUDGET_PARTIAL_OUTPUT_NOTICE + reason + "]",
+                tokenMeasurement = snapshot,
+            )
+        }
 
     private fun estimateRunCostUsd(inputTokens: Int, outputTokens: Int): Double =
         inputTokens.toDouble() / 1_000_000.0 * TRACE_INPUT_USD_PER_MILLION +
@@ -903,5 +954,13 @@ class DefaultAgentRuntime(
         const val TRACE_STATUS_REQUIRES_APPROVAL: String = "requires_approval"
         const val TRACE_INPUT_USD_PER_MILLION: Double = 0.0
         const val TRACE_OUTPUT_USD_PER_MILLION: Double = 0.0
+        const val BUDGET_KIND_INPUT_TOKENS: String = "input_tokens"
+        const val BUDGET_KIND_OUTPUT_TOKENS: String = "output_tokens"
+        const val BUDGET_KIND_COST: String = "cost"
+        const val BUDGET_KIND_WALL_TIME: String = "wall_time"
+        const val BUDGET_WARNING_NUMERATOR: Long = 4
+        const val BUDGET_WARNING_DENOMINATOR: Long = 5
+        const val BUDGET_COST_SCALE: Double = 1_000_000.0
+        const val BUDGET_PARTIAL_OUTPUT_NOTICE: String = "\n\n[预算耗尽，已停止，以上为部分输出："
     }
 }

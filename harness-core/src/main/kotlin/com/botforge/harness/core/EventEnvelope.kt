@@ -89,6 +89,12 @@ private fun describe(event: AgentEvent): Pair<String, JsonElement> = when (event
         put("runId", JsonPrimitive(event.runId))
         put("state", JsonPrimitive(event.state.name))
     }
+    is AgentEvent.BudgetWarning -> "budget.warning" to buildJsonObject {
+        put("runId", JsonPrimitive(event.runId))
+        put("kind", JsonPrimitive(event.kind))
+        put("used", JsonPrimitive(event.used))
+        put("limit", JsonPrimitive(event.limit))
+    }
     else -> "event.unknown" to buildJsonObject {
         put("event", JsonPrimitive(event.toString()))
     }
@@ -226,6 +232,15 @@ fun HarnessEventEnvelope.toAgentEvent(): AgentEvent? = when (type) {
         TurnState.entries.firstOrNull { it.name == stateName }?.let { state ->
             AgentEvent.StateChanged(runId, state)
         }
+    }.getOrNull()
+    "budget.warning" -> runCatching {
+        val body = payload.jsonObject
+        AgentEvent.BudgetWarning(
+            runId = body.string("runId"),
+            kind = body.string("kind"),
+            used = body.getValue("used").jsonPrimitive.content.toLong(),
+            limit = body.getValue("limit").jsonPrimitive.content.toLong(),
+        )
     }.getOrNull()
     else -> null
 }

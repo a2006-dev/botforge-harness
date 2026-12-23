@@ -143,6 +143,17 @@ class SupersedeChainTest {
         }
         assertTrue(hasEmbeddings)
         assertTrue(hasRetryQueue)
+        var hasAttempts = false
+        var hasNextAttemptAt = false
+        probe.rawQuery("PRAGMA table_info(embedding_retry_queue)", null).use { c ->
+            while (c.moveToNext()) {
+                val name = c.getString(c.getColumnIndexOrThrow("name"))
+                if (name == "attempts") hasAttempts = true
+                if (name == "next_attempt_at") hasNextAttemptAt = true
+            }
+        }
+        assertTrue("attempts column must exist on embedding_retry_queue", hasAttempts)
+        assertTrue("next_attempt_at column must exist on embedding_retry_queue", hasNextAttemptAt)
         probe.close()
 
         val sessionId = "qq|bot1|PRIVATE|v3"
@@ -173,6 +184,30 @@ class SupersedeChainTest {
         dao.enqueueEmbeddingRetry("m1", "query_embedding_failed")
         dao.enqueueEmbeddingRetry("m2", "query_embedding_failed")
         assertEquals(2, dao.embeddingRetryCount())
+        dao.close()
+    }
+
+    @Test
+    fun retryQueueBackoffHidesRowUntilNextAttempt() {
+        val dao = AndroidMemoryDao(context, "supersede_test.db")
+        dao.enqueueEmbeddingRetry("m1", "query_embedding_failed")
+        assertEquals(listOf("m1" to "query_embedding_failed"), dao.takeEmbeddingRetries(20, 10_000L))
+        assertEquals(0, dao.embeddingRetryAttempts("m1"))
+
+        dao.markEmbeddingRetryFailed("m1", 10_000L, 60_000L)
+        assertEquals(1, dao.embeddingRetryAttempts("m1"))
+        assertEquals(1, dao.embeddingRetryCount())
+        assertTrue(dao.takeEmbeddingRetries(20, 10_000L).isEmpty())
+        assertTrue(dao.takeEmbeddingRetries(20, 69_999L).isEmpty())
+        assertEquals(listOf("m1" to "query_embedding_failed"), dao.takeEmbeddingRetries(20, 70_000L))
+
+        dao.markEmbeddingRetryFailed("m1", 70_000L, 120_000L)
+        assertEquals(2, dao.embeddingRetryAttempts("m1"))
+        assertEquals(listOf("m1" to "query_embedding_failed"), dao.takeEmbeddingRetries(20, 190_000L))
+
+        dao.clearEmbeddingRetry("m1")
+        assertEquals(0, dao.embeddingRetryCount())
+        assertEquals(0, dao.embeddingRetryAttempts("m1"))
         dao.close()
     }
 }

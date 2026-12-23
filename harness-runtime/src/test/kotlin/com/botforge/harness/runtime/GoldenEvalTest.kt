@@ -3,6 +3,8 @@ package com.botforge.harness.runtime
 import com.botforge.harness.core.AgentEvent
 import com.botforge.harness.core.ChatType
 import com.botforge.harness.core.DefaultSystemPromptBuilder
+import com.botforge.harness.core.EventJournal
+import com.botforge.harness.core.HarnessEventEnvelope
 import com.botforge.harness.core.InMemoryToolExecutionLedger
 import com.botforge.harness.core.InboundMessage
 import com.botforge.harness.core.RunRequest
@@ -50,6 +52,9 @@ private data class GoldenRun(
     val result: RunResult,
     val events: List<AgentEvent>,
     val executions: Int,
+    val runtime: DefaultAgentRuntime,
+    val sessionId: String,
+    val envelopes: List<HarnessEventEnvelope>,
 )
 
 class GoldenEvalTest {
@@ -75,7 +80,14 @@ class GoldenEvalTest {
                     "$label final text mismatch",
                 )
                 "cancelled" -> assertNotNull(run.result as? RunResult.Cancelled, "$label expected Cancelled but was ${run.result}")
-                "failed" -> assertNotNull(run.result as? RunResult.Failed, "$label expected Failed but was ${run.result}")
+                "failed" -> {
+                    val failed = assertNotNull(run.result as? RunResult.Failed, "$label expected Failed but was ${run.result}")
+                    val expectedError = task.expect.errorContains
+                    if (expectedError != null) {
+                        val message = failed.error.message ?: failed.error.toString()
+                        assertTrue(message.contains(expectedError), "$label error message $message lacks $expectedError")
+                    }
+                }
                 else -> fail("$label has unknown expected result ${task.expect.result}")
             }
             val expectedExecutions = task.expect.toolExecutions
@@ -100,7 +112,36 @@ class GoldenEvalTest {
                     run.events.filterIsInstance<AgentEvent.MemoryInjected>().firstOrNull(),
                     "$label expected a MemoryInjected event",
                 )
-                assertEquals(expectedMemoryIds, injected.memoryIds, "$label injected memory ids mismatch")
+                val active = expectedMemoryIds.filterNot { it in task.expect.supersededMemoryIds }
+                assertEquals(active, injected.memoryIds, "$label injected memory ids mismatch")
+                for (superseded in task.expect.supersededMemoryIds) {
+                    assertTrue(
+                        superseded !in injected.memoryIds,
+                        "$label recalled superseded memory $superseded",
+                    )
+                }
+            }
+            val split = task.expect.replaySplitAfterSeq
+            if (split != null) {
+                val full = run.envelopes.map { it.seq }
+                assertTrue(full.isNotEmpty(), "$label journal recorded no events")
+                assertEquals((1L..full.last()).toList(), full, "$label journal sequence is not contiguous")
+                val service = EventStreamService(run.runtime)
+                val headChannel = RecordingEventStreamChannel()
+                service.replay(run.sessionId, 0L, headChannel)
+                val headIds = headChannel.frames.map { goldenFrameId(it) }.filter { it <= split }
+                assertTrue(headIds.isNotEmpty(), "$label nothing delivered before disconnect")
+                val cursor = headIds.last()
+                assertTrue(cursor < full.last(), "$label disconnect happened after the run finished")
+                val tailChannel = RecordingEventStreamChannel()
+                service.replay(run.sessionId, cursor, tailChannel)
+                val tailIds = tailChannel.frames.map { goldenFrameId(it) }
+                assertTrue(tailIds.isNotEmpty(), "$label nothing delivered after reconnect")
+                assertTrue(tailIds.none { it in headIds }, "$label reconnect replayed frames: $tailIds")
+                assertEquals(tailIds.sorted(), tailIds, "$label tail frames out of order: $tailIds")
+                val merged = headIds + tailIds
+                assertEquals(merged.distinct(), merged, "$label reconnect produced duplicates: $merged")
+                assertEquals(full, merged, "$label reconnect lost or reordered frames: $merged")
             }
         }
     }
@@ -109,10 +150,13 @@ class GoldenEvalTest {
 private suspend fun runGoldenTask(task: GoldenTask, scope: CoroutineScope): GoldenRun {
     val counter = AtomicInteger(0)
     val executors = listOf(GoldenEchoExecutor(counter), GoldenFailOnceExecutor(counter))
-    val memory = GoldenMemoryAdapter(task.expect.memoryIds ?: emptyList())
+    val memory = GoldenMemoryAdapter(task.expect.memoryIds ?: emptyList(), task.expect.supersededMemoryIds)
     val cancelAfterText = task.category == GOLDEN_CATEGORY_CANCELLATION
+    val usage = task.expect.maxOutputTokensPerRun?.let {
+        GOLDEN_BUDGET_USAGE_INPUT_TOKENS to GOLDEN_BUDGET_USAGE_OUTPUT_TOKENS
+    }
     val runtime = DefaultAgentRuntime(
-        modelGateway = GoldenScriptedGateway(task.steps, cancelAfterText),
+        modelGateway = GoldenScriptedGateway(task.steps, cancelAfterText, usage),
         toolRegistry = GoldenToolRegistry(executors),
         policyEngine = GoldenPolicyEngine(),
         approvalService = GoldenApprovalService(),
@@ -126,6 +170,8 @@ private suspend fun runGoldenTask(task: GoldenTask, scope: CoroutineScope): Gold
         sessionManager = DefaultSessionManager(),
         scope = scope,
         toolLedger = if (task.category == GOLDEN_CATEGORY_IDEMPOTENCY) InMemoryToolExecutionLedger() else null,
+        eventJournal = EventJournal(),
+        maxOutputTokensPerRun = task.expect.maxOutputTokensPerRun ?: 0,
     )
     val session = SessionKey("eval", "bot-golden", ChatType.PRIVATE, "golden-" + task.id)
     val request = RunRequest(
@@ -155,8 +201,23 @@ private suspend fun runGoldenTask(task: GoldenTask, scope: CoroutineScope): Gold
     val outcome = handle.await()
     finished.await()
     collector.cancel()
-    return GoldenRun(outcome, events.toList(), counter.get())
+    val sessionId = DefaultAgentRuntime.sessionIdOf(session)
+    return GoldenRun(
+        result = outcome,
+        events = events.toList(),
+        executions = counter.get(),
+        runtime = runtime,
+        sessionId = sessionId,
+        envelopes = runtime.replayEvents(sessionId, 0L),
+    )
 }
+
+private fun goldenFrameId(frame: String): Long =
+    frame.lineSequence()
+        .first { it.startsWith("id: ") }
+        .removePrefix("id: ")
+        .trim()
+        .toLong()
 
 private fun loadGoldenTasks(): List<GoldenTask> {
     val file = goldenTaskFile()

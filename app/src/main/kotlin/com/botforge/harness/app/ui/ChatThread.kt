@@ -306,6 +306,23 @@ fun ChatThread(
             }
         }
         Column(modifier = Modifier.fillMaxWidth()) {
+            store.budgetWarning.value?.let { warning ->
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 12.dp, vertical = 4.dp)
+                        .background(colors.warning.copy(alpha = 0.18f), RoundedCornerShape(10.dp))
+                        .border(1.dp, colors.warning, RoundedCornerShape(10.dp))
+                        .clickable { vm.clearBudgetWarning() }
+                        .padding(horizontal = 10.dp, vertical = 6.dp),
+                ) {
+                    Text(
+                        text = warning,
+                        color = colors.warning,
+                        style = BotForgeType.metric,
+                    )
+                }
+            }
             approvals.forEach { approval ->
                 ApprovalCard(approval = approval, onDecide = { result -> vm.decideApproval(approval, result) })
             }

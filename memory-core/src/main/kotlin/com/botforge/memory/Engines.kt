@@ -312,27 +312,45 @@ class MemoryManager(
         return true
     }
 
-    suspend fun drainEmbeddingRetries(limit: Int = 20): Int {
+    suspend fun drainEmbeddingRetries(limit: Int = 20, now: Long = System.currentTimeMillis()): Int {
         if (embeddingProvider == null) return 0
         var indexed = 0
-        for ((memoryId, _) in dao.takeEmbeddingRetries(limit)) {
+        for ((memoryId, _) in dao.takeEmbeddingRetries(limit, now)) {
+            var clear = false
             val ok = runCatching {
                 val record = dao.getMemory(memoryId)
                 if (record == null || record.content.isBlank()) {
-                    dao.clearEmbeddingRetry(memoryId)
+                    clear = true
                     false
                 } else {
                     val rebuilt = indexEmbedding(memoryId, record.content)
-                    if (rebuilt) dao.clearEmbeddingRetry(memoryId)
+                    if (rebuilt) clear = true
                     rebuilt
                 }
             }.getOrElse { e ->
                 if (e is kotlinx.coroutines.CancellationException) throw e
                 false
             }
-            if (ok) indexed++
+            if (ok) {
+                indexed++
+                dao.clearEmbeddingRetry(memoryId)
+            } else if (clear) {
+                dao.clearEmbeddingRetry(memoryId)
+            } else {
+                val attempts = dao.embeddingRetryAttempts(memoryId) + 1
+                if (attempts >= MAX_EMBEDDING_RETRY_ATTEMPTS) {
+                    dao.clearEmbeddingRetry(memoryId)
+                } else {
+                    dao.markEmbeddingRetryFailed(memoryId, now, embeddingRetryBackoffMs(attempts))
+                }
+            }
         }
         return indexed
+    }
+
+    private fun embeddingRetryBackoffMs(attempts: Int): Long {
+        val exponent = (attempts - 1).coerceIn(0, 10)
+        return (EMBEDDING_RETRY_BASE_DELAY_MS shl exponent).coerceAtMost(MAX_EMBEDDING_RETRY_DELAY_MS)
     }
 
     suspend fun deduplicateSemantically(session: SessionKey, candidate: MemoryCandidate): MemoryRecord? {
@@ -386,6 +404,9 @@ class MemoryManager(
     companion object {
         val LIVE_MEMORY_STATUSES = setOf(MemoryStatus.ACTIVE, MemoryStatus.PENDING_CONFIRM, MemoryStatus.CONFLICT)
         const val SEMANTIC_DEDUP_THRESHOLD = 0.92
+        const val MAX_EMBEDDING_RETRY_ATTEMPTS = 5
+        const val EMBEDDING_RETRY_BASE_DELAY_MS = 60_000L
+        const val MAX_EMBEDDING_RETRY_DELAY_MS = 1_800_000L
     }
 }
 

@@ -472,6 +472,10 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
                 store.updateMessage(messageId) { it.copy(memoryInjectedIds = event.memoryIds) }
             }
             is AgentEvent.StateChanged -> Unit
+            is AgentEvent.BudgetWarning -> onMain {
+                store.budgetWarning.value =
+                    "${event.kind} budget ${event.used}/${event.limit} (${BUDGET_WARNING_PERCENT}% used)"
+            }
         }
     }
 
@@ -741,6 +745,10 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
             .sortedByDescending { it.updatedAt }
             .take(MEMORY_INJECTION_LIMIT)
         return active.map { it.memoryId }
+    }
+
+    fun clearBudgetWarning() {
+        store.budgetWarning.value = null
     }
 
     fun cancelActiveRun(sessionId: String) {
@@ -1056,5 +1064,6 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
         const val EVENT_STREAM_READ_TIMEOUT_MS = 120_000
         const val SSE_ID_PREFIX = "id:"
         const val SSE_DATA_PREFIX = "data:"
+        const val BUDGET_WARNING_PERCENT = 80
     }
 }

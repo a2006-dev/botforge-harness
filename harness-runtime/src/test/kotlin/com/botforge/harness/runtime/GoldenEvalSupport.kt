@@ -37,6 +37,8 @@ internal const val GOLDEN_ECHO_TOOL: String = "echo"
 internal const val GOLDEN_FAIL_ONCE_TOOL: String = "fail_once"
 internal const val GOLDEN_CATEGORY_CANCELLATION: String = "cancellation"
 internal const val GOLDEN_CATEGORY_IDEMPOTENCY: String = "idempotency"
+internal const val GOLDEN_BUDGET_USAGE_INPUT_TOKENS: Int = 10
+internal const val GOLDEN_BUDGET_USAGE_OUTPUT_TOKENS: Int = 50
 
 internal data class GoldenScriptStep(
     val kind: String,
@@ -53,6 +55,10 @@ internal data class GoldenExpectation(
     val toolExecutions: Int?,
     val stateSequence: List<String>?,
     val memoryIds: List<String>?,
+    val errorContains: String? = null,
+    val maxOutputTokensPerRun: Int? = null,
+    val replaySplitAfterSeq: Long? = null,
+    val supersededMemoryIds: List<String> = emptyList(),
 )
 
 internal data class GoldenTask(
@@ -89,6 +95,11 @@ internal fun parseGoldenExpectation(element: JsonElement?): GoldenExpectation {
         toolExecutions = obj.goldenString("toolExecutions")?.toIntOrNull(),
         stateSequence = (obj["stateSequence"] as? JsonArray)?.mapNotNull { (it as? JsonPrimitive)?.content },
         memoryIds = (obj["memoryIds"] as? JsonArray)?.mapNotNull { (it as? JsonPrimitive)?.content },
+        errorContains = obj.goldenString("errorContains"),
+        maxOutputTokensPerRun = obj.goldenString("maxOutputTokensPerRun")?.toIntOrNull(),
+        replaySplitAfterSeq = obj.goldenString("replaySplitAfterSeq")?.toLongOrNull(),
+        supersededMemoryIds = (obj["supersededMemoryIds"] as? JsonArray)?.mapNotNull { (it as? JsonPrimitive)?.content }
+            ?: emptyList(),
     )
 }
 
@@ -103,6 +114,7 @@ internal fun containsTurnStateSubsequence(actual: List<TurnState>, expected: Lis
 internal class GoldenScriptedGateway(
     private val steps: List<GoldenScriptStep>,
     private val cancelAfterFirstText: Boolean,
+    private val usage: Pair<Int, Int>? = null,
 ) : ModelGateway {
 
     private val lock = Any()
@@ -110,6 +122,8 @@ internal class GoldenScriptedGateway(
     private var cursor: Int = 0
 
     override fun complete(request: ModelRequest): Flow<ModelStreamEvent> = flow {
+        val reported = usage
+        if (reported != null) emit(ModelStreamEvent.Usage(reported.first, reported.second))
         for (step in nextGroup()) {
             if (step.kind == "tool") {
                 emit(ModelStreamEvent.ToolCallComplete(ToolCall(step.callId, step.name, step.args)))
@@ -182,7 +196,10 @@ internal class GoldenToolRegistry(private val executors: List<ToolExecutor>) : T
     override fun list(): List<ToolSpec> = executors.map { it.spec }
 }
 
-internal class GoldenMemoryAdapter(private val injectedIds: List<String>) : MemoryAdapter {
+internal class GoldenMemoryAdapter(
+    private val injectedIds: List<String>,
+    private val supersededIds: List<String> = emptyList(),
+) : MemoryAdapter {
 
     override suspend fun appendUserMessage(session: SessionKey, text: String, messageId: String): Unit = Unit
 
@@ -191,7 +208,11 @@ internal class GoldenMemoryAdapter(private val injectedIds: List<String>) : Memo
     override suspend fun appendToolMessage(session: SessionKey, callId: String, result: String): Unit = Unit
 
     override suspend fun buildContext(session: SessionKey, request: ContextRequest): ContextResult =
-        ContextResult(renderedPrompt = "ctx", contextUsage = 0.0, injectedMemoryIds = injectedIds)
+        ContextResult(
+            renderedPrompt = "ctx",
+            contextUsage = 0.0,
+            injectedMemoryIds = injectedIds.filterNot { it in supersededIds },
+        )
 
     override suspend fun extractMemories(session: SessionKey): Unit = Unit
 

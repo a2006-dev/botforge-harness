@@ -1,6 +1,8 @@
 package com.botforge.harness.runtime
 
+import com.botforge.harness.core.AgentEvent
 import com.botforge.harness.core.ApprovalRequest
+import com.botforge.harness.core.EventJournal
 import com.botforge.harness.core.ApprovalResult
 import com.botforge.harness.core.ApprovalService
 import com.botforge.harness.core.ChatType
@@ -28,6 +30,7 @@ import com.botforge.harness.core.ToolRegistry
 import com.botforge.harness.core.ToolResult
 import com.botforge.harness.core.ToolSpec
 import com.botforge.harness.core.UserIdentity
+import com.botforge.harness.core.toAgentEvent
 import java.util.concurrent.atomic.AtomicInteger
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flow
@@ -148,9 +151,48 @@ class RunBudgetTest {
         )
         val session = budgetSession("output")
         val outcome = runtime.run(budgetRequest(session, "call the echo tool")).await()
-        val failed = outcome as RunResult.Failed
-        val message = assertNotNull(failed.error.message)
-        assertTrue(message.contains("output token budget exceeded"), "unexpected message: $message")
+        val completed = assertNotNull(outcome as? RunResult.Completed)
+        assertTrue(completed.finalText.contains("x"))
+        assertTrue(completed.finalText.contains("output token budget exceeded"), "unexpected text: ${completed.finalText}")
+    }
+
+    @Test
+    fun outputBudgetWarningFiresAtEightyPercent() = runBlocking<Unit> {
+        val memory = BudgetMemory()
+        val journal = EventJournal()
+        val runtime = DefaultAgentRuntime(
+            modelGateway = BudgetGateway(
+                listOf(
+                    listOf(budgetUsage(), ModelStreamEvent.TextDelta("x"), budgetToolCall()),
+                    listOf(budgetUsage(), ModelStreamEvent.TextDelta("done")),
+                ),
+            ),
+            toolRegistry = BudgetRegistry(BudgetExecutor()),
+            policyEngine = BudgetPolicy(),
+            approvalService = BudgetApproval(),
+            memoryAdapter = memory,
+            contextManager = DefaultContextManager(memory),
+            systemPromptBuilder = DefaultSystemPromptBuilder(),
+            tokenMeter = DefaultTokenMeter(),
+            resultPruner = DefaultToolResultPruner(),
+            spillStore = BudgetSpill(),
+            sessionQueue = DefaultSessionQueue(),
+            sessionManager = DefaultSessionManager(),
+            scope = this,
+            eventJournal = journal,
+            maxOutputTokensPerRun = 60,
+        )
+        val session = budgetSession("warning")
+        val handle = runtime.run(budgetRequest(session, "call the echo tool"))
+        val outcome = handle.await()
+        assertNotNull(outcome as? RunResult.Completed)
+        val warnings = runtime.replayEvents(DefaultAgentRuntime.sessionIdOf(session), 0L)
+            .mapNotNull { it.toAgentEvent() }
+            .filterIsInstance<AgentEvent.BudgetWarning>()
+            .filter { it.kind == "output_tokens" }
+        assertEquals(1, warnings.size)
+        assertEquals(50L, warnings.first().used)
+        assertEquals(60L, warnings.first().limit)
     }
 
     @Test

@@ -83,6 +83,12 @@ class EventEnvelopeRoundTripTest {
     }
 
     @Test
+    fun budgetWarningRoundTrips() {
+        val event = AgentEvent.BudgetWarning("run-1", "output_tokens", 80L, 100L)
+        assertEquals(event, roundTrip(event))
+    }
+
+    @Test
     fun toolRequestedRoundTrips() {
         val call = ToolCall("c1", "read_file", buildJsonObject { put("path", JsonPrimitive("a.txt")) })
         val event = AgentEvent.ToolRequested("run-1", call)

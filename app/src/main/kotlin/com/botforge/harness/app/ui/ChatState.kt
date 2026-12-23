@@ -149,6 +149,8 @@ class ChatStore {
 
     val memoryUpdatedAt = mutableStateOf(0L)
 
+    val budgetWarning = mutableStateOf<String?>(null)
+
     val commandPaletteOpen = mutableStateOf(false)
 
     val settingsOpen = mutableStateOf(false)

@@ -40,7 +40,9 @@ interface MemoryDao {
     fun getEmbedding(memoryId: String): FloatArray? = null
     fun enqueueEmbeddingRetry(memoryId: String, reason: String) {}
     fun embeddingRetryCount(): Int = 0
-    fun takeEmbeddingRetries(limit: Int = 20): List<Pair<String, String>> = emptyList()
+    fun takeEmbeddingRetries(limit: Int = 20, now: Long = System.currentTimeMillis()): List<Pair<String, String>> = emptyList()
+    fun markEmbeddingRetryFailed(memoryId: String, now: Long, delayMs: Long) {}
+    fun embeddingRetryAttempts(memoryId: String): Int = 0
     fun clearEmbeddingRetry(memoryId: String) {}
 
     fun <T> transaction(block: (MemoryDao) -> T): T

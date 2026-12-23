@@ -42,6 +42,7 @@ sealed interface AgentEvent {
     data class ApprovalDecided(val approvalId: String, val toolName: String, val outcome: ApprovalResult) : AgentEvent
     data class StateChanged(val runId: String, val state: TurnState) : AgentEvent
     data class MemoryInjected(val runId: String, val memoryIds: List<String>, val tokenCount: Int = 0) : AgentEvent
+    data class BudgetWarning(val runId: String, val kind: String, val used: Long, val limit: Long) : AgentEvent
 }
 
 fun interface AgentEventSink {

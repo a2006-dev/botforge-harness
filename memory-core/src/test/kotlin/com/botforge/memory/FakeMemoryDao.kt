@@ -10,6 +10,8 @@ class FakeMemoryDao : MemoryDao {
     private val taskContexts = HashMap<String, TaskContextRecord>()
     val embeddings = HashMap<String, FloatArray>()
     val retryQueue = ArrayList<Pair<String, String>>()
+    val retryAttempts = HashMap<String, Int>()
+    val retryNextAttemptAt = HashMap<String, Long>()
     var mergeCalls = 0
     var ftsHits: Map<String, Double> = emptyMap()
     var vectorHits: List<Pair<String, Double>> = emptyList()
@@ -142,10 +144,30 @@ class FakeMemoryDao : MemoryDao {
     override fun getEmbedding(memoryId: String): FloatArray? = embeddings[memoryId]
 
     override fun enqueueEmbeddingRetry(memoryId: String, reason: String) {
+        if (retryQueue.any { it.first == memoryId }) return
+        retryAttempts.putIfAbsent(memoryId, 0)
+        retryNextAttemptAt.putIfAbsent(memoryId, 0L)
         retryQueue.add(memoryId to reason)
     }
 
     override fun embeddingRetryCount(): Int = retryQueue.size
+
+    override fun takeEmbeddingRetries(limit: Int, now: Long): List<Pair<String, String>> =
+        retryQueue.filter { (retryNextAttemptAt[it.first] ?: 0L) <= now }.take(limit.coerceAtLeast(1))
+
+    override fun markEmbeddingRetryFailed(memoryId: String, now: Long, delayMs: Long) {
+        if (retryQueue.none { it.first == memoryId }) return
+        retryAttempts[memoryId] = (retryAttempts[memoryId] ?: 0) + 1
+        retryNextAttemptAt[memoryId] = now + delayMs.coerceAtLeast(0)
+    }
+
+    override fun embeddingRetryAttempts(memoryId: String): Int = retryAttempts[memoryId] ?: 0
+
+    override fun clearEmbeddingRetry(memoryId: String) {
+        retryQueue.removeAll { it.first == memoryId }
+        retryAttempts.remove(memoryId)
+        retryNextAttemptAt.remove(memoryId)
+    }
 
     override fun insertSummary(summary: SessionSummaryRecord): SessionSummaryRecord {
         val list = summaries.getOrPut(summary.sessionId) { ArrayList() }

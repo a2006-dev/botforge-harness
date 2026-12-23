@@ -70,9 +70,19 @@ class AndroidMemoryDao(
                     id INTEGER PRIMARY KEY AUTOINCREMENT,
                     memory_id TEXT NOT NULL,
                     reason TEXT NOT NULL,
-                    created_at INTEGER NOT NULL
+                    created_at INTEGER NOT NULL,
+                    attempts INTEGER NOT NULL DEFAULT 0,
+                    next_attempt_at INTEGER NOT NULL DEFAULT 0
                 )"""
             )
+            if (oldVersion < 5) {
+                if (!columnExists(db, "embedding_retry_queue", "attempts")) {
+                    db.execSQL("ALTER TABLE embedding_retry_queue ADD COLUMN attempts INTEGER NOT NULL DEFAULT 0")
+                }
+                if (!columnExists(db, "embedding_retry_queue", "next_attempt_at")) {
+                    db.execSQL("ALTER TABLE embedding_retry_queue ADD COLUMN next_attempt_at INTEGER NOT NULL DEFAULT 0")
+                }
+            }
             db.execSQL("CREATE TABLE IF NOT EXISTS memory_meta (key TEXT PRIMARY KEY, value TEXT NOT NULL)")
             db.execSQL("CREATE TABLE IF NOT EXISTS memory_index (memory_id TEXT PRIMARY KEY, title TEXT NOT NULL, content TEXT NOT NULL)")
             var mode = existingFtsMode(db)
@@ -608,10 +618,16 @@ class AndroidMemoryDao(
 
     override fun enqueueEmbeddingRetry(memoryId: String, reason: String) {
         locked {
+            val queued = db().rawQuery(
+                "SELECT COUNT(*) FROM embedding_retry_queue WHERE memory_id=?", arrayOf(memoryId),
+            ).use { c -> if (c.moveToFirst()) c.getInt(0) else 0 }
+            if (queued > 0) return@locked
             val cv = ContentValues().apply {
                 put("memory_id", memoryId)
                 put("reason", reason)
                 put("created_at", System.currentTimeMillis())
+                put("attempts", 0)
+                put("next_attempt_at", 0L)
             }
             db().insert("embedding_retry_queue", null, cv)
         }
@@ -623,11 +639,11 @@ class AndroidMemoryDao(
         }
     }
 
-    override fun takeEmbeddingRetries(limit: Int): List<Pair<String, String>> = locked {
+    override fun takeEmbeddingRetries(limit: Int, now: Long): List<Pair<String, String>> = locked {
         val capped = limit.coerceAtLeast(1)
         db().rawQuery(
-            "SELECT memory_id, reason FROM embedding_retry_queue ORDER BY id ASC LIMIT ?",
-            arrayOf(capped.toString()),
+            "SELECT memory_id, reason FROM embedding_retry_queue WHERE next_attempt_at <= ? ORDER BY id ASC LIMIT ?",
+            arrayOf(now.toString(), capped.toString()),
         ).use { c ->
             val out = ArrayList<Pair<String, String>>()
             while (c.moveToNext()) {
@@ -635,6 +651,23 @@ class AndroidMemoryDao(
             }
             out
         }
+    }
+
+    override fun markEmbeddingRetryFailed(memoryId: String, now: Long, delayMs: Long) {
+        locked {
+            val cv = ContentValues().apply {
+                put("attempts", embeddingRetryAttempts(memoryId) + 1)
+                put("next_attempt_at", now + delayMs.coerceAtLeast(0))
+            }
+            db().update("embedding_retry_queue", cv, "memory_id=?", arrayOf(memoryId))
+        }
+    }
+
+    override fun embeddingRetryAttempts(memoryId: String): Int = locked {
+        db().rawQuery(
+            "SELECT attempts FROM embedding_retry_queue WHERE memory_id=? ORDER BY id ASC LIMIT 1",
+            arrayOf(memoryId),
+        ).use { c -> if (c.moveToFirst()) c.getInt(0) else 0 }
     }
 
     override fun clearEmbeddingRetry(memoryId: String) {
@@ -775,7 +808,7 @@ class AndroidMemoryDao(
     }
 
     companion object {
-        const val SCHEMA_VERSION = 4
+        const val SCHEMA_VERSION = 5
         const val FTS_FTS5 = 1
         const val FTS_FTS4 = 2
         const val FTS_PLAIN = 3
@@ -883,7 +916,9 @@ class AndroidMemoryDao(
                     id INTEGER PRIMARY KEY AUTOINCREMENT,
                     memory_id TEXT NOT NULL,
                     reason TEXT NOT NULL,
-                    created_at INTEGER NOT NULL
+                    created_at INTEGER NOT NULL,
+                    attempts INTEGER NOT NULL DEFAULT 0,
+                    next_attempt_at INTEGER NOT NULL DEFAULT 0
                 )"""
             )
             reconcileDedupIndex(db)
