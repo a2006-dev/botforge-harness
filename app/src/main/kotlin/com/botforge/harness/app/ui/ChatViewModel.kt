@@ -65,8 +65,16 @@ import java.io.OutputStreamWriter
 import java.net.InetSocketAddress
 import java.net.Socket
 import java.net.URI
+import java.util.Calendar
 import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
+
+data class ChatDisplayRow(
+    val message: UiMessage,
+    val isFirstInGroup: Boolean,
+    val isLastInGroup: Boolean,
+    val showDateHeader: Boolean,
+)
 
 class ChatViewModel(application: Application) : AndroidViewModel(application) {
 
@@ -982,6 +990,43 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
         store.snackbarMessage.value = null
     }
 
+    fun displayRows(sessionId: String): List<ChatDisplayRow> {
+        val messages = store.messageIds(sessionId).mapNotNull { store.messagesById[it] }
+        if (messages.isEmpty()) return emptyList()
+        val rows = ArrayList<ChatDisplayRow>(messages.size)
+        var previous: UiMessage? = null
+        var previousDay: Long? = null
+        messages.forEach { message ->
+            val prev = previous
+            val grouped = prev != null &&
+                prev.role == message.role &&
+                message.timestamp - prev.timestamp <= DISPLAY_GROUP_WINDOW_MS
+            if (grouped && rows.isNotEmpty()) {
+                val lastIndex = rows.size - 1
+                rows[lastIndex] = rows[lastIndex].copy(isLastInGroup = false)
+            }
+            val day = dayKeyOf(message.timestamp)
+            val dayChanged = previousDay == null || previousDay != day
+            rows.add(
+                ChatDisplayRow(
+                    message = message,
+                    isFirstInGroup = !grouped,
+                    isLastInGroup = true,
+                    showDateHeader = dayChanged,
+                )
+            )
+            previous = message
+            previousDay = day
+        }
+        return rows
+    }
+
+    private fun dayKeyOf(timestamp: Long): Long {
+        val calendar = Calendar.getInstance()
+        calendar.timeInMillis = timestamp
+        return calendar.get(Calendar.YEAR).toLong() * 1000L + calendar.get(Calendar.DAY_OF_YEAR)
+    }
+
     override fun onCleared() {
         runCatching { Shizuku.removeRequestPermissionResultListener(permissionListener) }
         super.onCleared()
@@ -1007,6 +1052,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
         const val SHIZUKU_GRANTED = "Shizuku permission granted"
         const val SHIZUKU_DENIED = "Shizuku permission denied"
         const val CANCELLED_REASON = "cancelled"
+        const val DISPLAY_GROUP_WINDOW_MS = 120_000L
         const val DEFAULT_HTTP_PORT = 80
         const val EVENT_STREAM_CONNECT_TIMEOUT_MS = 5_000
         const val EVENT_STREAM_READ_TIMEOUT_MS = 120_000

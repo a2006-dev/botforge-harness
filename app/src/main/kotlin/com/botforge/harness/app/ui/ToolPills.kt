@@ -57,7 +57,7 @@ fun ToolPillRow(
         Row(
             modifier = Modifier
                 .height(32.dp)
-                .widthIn(max = 420.dp)
+                .widthIn(max = 600.dp)
                 .background(colors.surfaceElevated, RoundedCornerShape(16.dp))
                 .border(1.dp, colors.borderSubtle, RoundedCornerShape(16.dp))
                 .clickable(onClick = onToggle)
@@ -88,7 +88,7 @@ fun ToolPillRow(
             Column(
                 modifier = Modifier
                     .padding(top = 6.dp)
-                    .widthIn(max = 460.dp)
+                    .widthIn(max = 600.dp)
                     .background(colors.surfaceElevated, RoundedCornerShape(12.dp))
                     .border(1.dp, colors.borderSubtle, RoundedCornerShape(12.dp))
                     .padding(10.dp),
@@ -162,7 +162,7 @@ fun ToolGroupPillRow(
         Row(
             modifier = Modifier
                 .height(32.dp)
-                .widthIn(max = 420.dp)
+                .widthIn(max = 600.dp)
                 .background(colors.surfaceElevated, RoundedCornerShape(16.dp))
                 .border(1.dp, colors.borderSubtle, RoundedCornerShape(16.dp))
                 .clickable(onClick = onToggle)

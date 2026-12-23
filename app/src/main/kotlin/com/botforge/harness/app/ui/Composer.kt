@@ -2,12 +2,11 @@ package com.botforge.harness.app.ui
 
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -18,10 +17,16 @@ import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AttachFile
 import androidx.compose.material.icons.filled.Close
@@ -53,6 +58,7 @@ import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 
 @Composable
 fun Composer(sessionId: String) {
@@ -62,14 +68,13 @@ fun Composer(sessionId: String) {
     val text = store.composerText.value
     val activeRun = store.activeRuns(sessionId).firstOrNull()
     val running = activeRun != null
-    var lineCount by remember { mutableStateOf(1) }
     val focusRequester = remember { FocusRequester() }
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) vm.addAttachment(uri)
     }
     val popupItems = remember(text) {
         when {
-            text.startsWith("/") && !text.contains(" ") && text.length > 1 -> slashItems
+            text.startsWith("/") && !text.contains(" ") -> slashItems
                 .filter { it.first.startsWith(text.trim(), ignoreCase = true) }
             text.endsWith("@") || (text.contains("@") && !text.endsWith(" ")) -> {
                 val query = text.substringAfterLast("@")
@@ -81,6 +86,15 @@ fun Composer(sessionId: String) {
     LaunchedEffect(store.composerFocusTick.value) {
         if (store.composerFocusTick.value > 0) runCatching { focusRequester.requestFocus() }
     }
+    val sendScale by animateFloatAsState(
+        targetValue = if (running) 1.06f else 1f,
+        label = "sendScale",
+    )
+    val sendColor by animateColorAsState(
+        targetValue = if (running) colors.danger.copy(alpha = 0.18f) else colors.accent,
+        label = "sendColor",
+    )
+    val canSend = running || text.isNotBlank()
     Column(
         modifier = Modifier
             .fillMaxWidth()
@@ -89,36 +103,43 @@ fun Composer(sessionId: String) {
             .padding(horizontal = 12.dp, vertical = 8.dp),
     ) {
         if (store.attachments.isNotEmpty()) {
-            Row(
+            LazyRow(
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(bottom = 6.dp),
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                store.attachments.forEach { attachment ->
-                    Row(
+                items(store.attachments, key = { it.id }) { attachment ->
+                    Box(
                         modifier = Modifier
+                            .size(64.dp)
                             .background(colors.surfaceElevated, RoundedCornerShape(12.dp))
-                            .border(1.dp, colors.borderSubtle, RoundedCornerShape(12.dp))
-                            .padding(start = 8.dp, end = 2.dp, top = 4.dp, bottom = 4.dp),
-                        verticalAlignment = Alignment.CenterVertically,
+                            .border(1.dp, colors.borderSubtle, RoundedCornerShape(12.dp)),
                     ) {
                         Text(
                             text = attachment.name,
                             color = colors.textSecondary,
                             style = BotForgeType.monoSmall,
-                            maxLines = 1,
+                            maxLines = 2,
+                            modifier = Modifier
+                                .align(Alignment.Center)
+                                .padding(6.dp),
                         )
-                        IconButton(
-                            onClick = { vm.removeAttachment(attachment.id) },
-                            modifier = Modifier.size(24.dp),
+                        Box(
+                            modifier = Modifier
+                                .align(Alignment.TopEnd)
+                                .padding(2.dp)
+                                .size(18.dp)
+                                .background(colors.surface, CircleShape)
+                                .clickable { vm.removeAttachment(attachment.id) },
+                            contentAlignment = Alignment.Center,
                         ) {
                             Icon(
                                 imageVector = Icons.Default.Close,
                                 contentDescription = "Remove attachment",
                                 tint = colors.textMuted,
-                                modifier = Modifier.size(14.dp),
+                                modifier = Modifier.size(12.dp),
                             )
                         }
                     }
@@ -134,10 +155,7 @@ fun Composer(sessionId: String) {
                     .padding(4.dp),
             ) {
                 popupItems.forEach { item ->
-                    Text(
-                        text = if (item.second.isBlank()) item.first else "${item.first}   ${item.second}",
-                        color = colors.textPrimary,
-                        style = BotForgeType.mono,
+                    Row(
                         modifier = Modifier
                             .fillMaxWidth()
                             .clickable {
@@ -151,7 +169,22 @@ fun Composer(sessionId: String) {
                                 }
                             }
                             .padding(horizontal = 10.dp, vertical = 8.dp),
-                    )
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            text = item.first,
+                            color = colors.accent,
+                            style = BotForgeType.mono,
+                        )
+                        if (item.second.isNotBlank()) {
+                            Box(Modifier.width(8.dp))
+                            Text(
+                                text = item.second,
+                                color = colors.textMuted,
+                                style = BotForgeType.metric,
+                            )
+                        }
+                    }
                 }
             }
         }
@@ -160,8 +193,8 @@ fun Composer(sessionId: String) {
                 .fillMaxWidth()
                 .background(colors.surfaceElevated.copy(alpha = 0.94f), RoundedCornerShape(20.dp))
                 .border(1.dp, colors.borderSubtle, RoundedCornerShape(20.dp))
-                .padding(start = 4.dp, end = 4.dp, top = 4.dp, bottom = 4.dp),
-            verticalAlignment = Alignment.Bottom,
+                .padding(horizontal = 4.dp, vertical = 4.dp),
+            verticalAlignment = Alignment.CenterVertically,
         ) {
             IconButton(
                 onClick = { picker.launch(arrayOf("*/*")) },
@@ -174,18 +207,18 @@ fun Composer(sessionId: String) {
                     modifier = Modifier.size(20.dp),
                 )
             }
-            val visibleLines = lineCount.coerceIn(1, MAX_COMPOSER_LINES)
             Box(
                 modifier = Modifier
                     .weight(1f)
-                    .heightIn(min = 20.dp * visibleLines, max = 40.dp * MAX_COMPOSER_LINES)
-                    .padding(vertical = 4.dp),
+                    .heightIn(min = 40.dp, max = 144.dp)
+                    .padding(horizontal = 4.dp),
+                contentAlignment = Alignment.CenterStart,
             ) {
                 if (text.isEmpty()) {
                     Text(
                         text = "Message",
                         color = colors.textMuted,
-                        style = BotForgeType.body,
+                        style = TextStyle(fontSize = 15.sp, lineHeight = 21.sp),
                     )
                 }
                 Box(
@@ -196,13 +229,17 @@ fun Composer(sessionId: String) {
                     BasicTextField(
                         value = text,
                         onValueChange = { value -> store.composerText.value = value },
-                        textStyle = TextStyle(color = colors.textPrimary, fontSize = BotForgeType.body.fontSize),
+                        textStyle = TextStyle(
+                            color = colors.textPrimary,
+                            fontSize = 15.sp,
+                            lineHeight = 21.sp,
+                        ),
                         cursorBrush = SolidColor(colors.accent),
                         keyboardOptions = KeyboardOptions(
                             capitalization = KeyboardCapitalization.Sentences,
                             imeAction = ImeAction.Send,
                         ),
-                        onTextLayout = { result -> lineCount = result.lineCount.coerceAtLeast(1) },
+                        keyboardActions = KeyboardActions(onSend = { vm.send() }),
                         modifier = Modifier
                             .fillMaxWidth()
                             .focusRequester(focusRequester)
@@ -218,17 +255,13 @@ fun Composer(sessionId: String) {
                     )
                 }
             }
-            val sendScale by animateFloatAsState(if (running) 1.08f else 1f, label = "sendScale")
             Box(
                 modifier = Modifier
                     .size(40.dp)
                     .scale(sendScale)
-                    .alpha(if (running || text.isNotBlank()) 1f else 0.38f)
-                    .background(
-                        if (running) colors.danger.copy(alpha = 0.18f) else colors.accent,
-                        CircleShape,
-                    )
-                    .clickable(enabled = running || text.isNotBlank()) {
+                    .alpha(if (canSend) 1f else 0.38f)
+                    .background(sendColor, CircleShape)
+                    .clickable(enabled = canSend) {
                         if (running) vm.cancelActiveRun(sessionId) else vm.send()
                     },
                 contentAlignment = Alignment.Center,
@@ -260,5 +293,3 @@ private val slashItems: List<Pair<String, String>> = listOf(
     "/market" to "Plugin market",
     "/approvals" to "Approvals screen",
 )
-
-private const val MAX_COMPOSER_LINES = 8

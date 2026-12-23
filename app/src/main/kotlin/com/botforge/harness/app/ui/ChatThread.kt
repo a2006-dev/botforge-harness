@@ -23,18 +23,21 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ArrowDownward
 import androidx.compose.material3.Icon
+import androidx.compose.material3.Snackbar
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.scale
+import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -54,19 +57,19 @@ fun ChatThread(
     val session = store.sessionsById[sessionId]
     val messageIds = store.messageIds(sessionId)
     val messages = messageIds.mapNotNull { store.messagesById[it] }
-    val reversed = remember(messages) { messages.reversed() }
+    val rows = vm.displayRows(sessionId)
+    val reversedRows = remember(rows) { rows.reversed() }
     val listState = rememberLazyListState()
     val scope = rememberCoroutineScope()
     var expandedKey by remember(sessionId) { mutableStateOf<String?>(null) }
     val density = LocalDensity.current
     val jumpThresholdPx = remember(density) { with(density) { 160.dp.toPx() } }
     val streamingCount = messages.count { it.streaming }
-    val nearBottom by remember {
-        androidx.compose.runtime.derivedStateOf {
+    val nearBottom by remember(jumpThresholdPx) {
+        derivedStateOf {
             val info = listState.layoutInfo
-            val firstVisible = info.visibleItemsInfo.firstOrNull() ?: return@derivedStateOf true
-            val distance = if (firstVisible.index == 0) firstVisible.offset else Int.MAX_VALUE / 2
-            distance <= jumpThresholdPx
+            val newest = info.visibleItemsInfo.firstOrNull()
+            newest == null || (newest.index == 0 && newest.offset >= -jumpThresholdPx)
         }
     }
     val showJumpFab = !nearBottom && messages.isNotEmpty()
@@ -76,14 +79,30 @@ fun ChatThread(
         }
     }
     val approvals = store.approvals.filter { it.sessionId == sessionId }
-    val firstVisibleIndex = listState.firstVisibleItemIndex
-    var pillVisible by remember { mutableStateOf(false) }
-    LaunchedEffect(firstVisibleIndex, messageIds.size) {
+    val topVisibleIndex by remember {
+        derivedStateOf { listState.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: 0 }
+    }
+    val dateTimestamp = reversedRows.getOrNull(topVisibleIndex)?.message?.timestamp
+        ?: rows.lastOrNull()?.message?.timestamp
+    val dateKey = dateTimestamp?.let { formatDate(it) }
+    var pillVisible by remember(sessionId) { mutableStateOf(false) }
+    var lastPillDate by remember(sessionId) { mutableStateOf<String?>(null) }
+    LaunchedEffect(sessionId, dateKey) {
+        if (dateKey == null) {
+            lastPillDate = null
+            pillVisible = false
+            return@LaunchedEffect
+        }
+        val previous = lastPillDate
+        lastPillDate = dateKey
+        if (previous == null || previous == dateKey) {
+            pillVisible = false
+            return@LaunchedEffect
+        }
         pillVisible = true
         delay(PILL_IDLE_MS)
         pillVisible = false
     }
-    val dateTimestamp = reversed.getOrNull(firstVisibleIndex)?.timestamp ?: messages.lastOrNull()?.timestamp
     val pillAlpha by animateFloatAsState(
         targetValue = if (pillVisible) 1f else 0f,
         animationSpec = Motion.fade(reduced),
@@ -91,22 +110,6 @@ fun ChatThread(
     )
     Column(modifier = Modifier.fillMaxSize()) {
         Box(modifier = Modifier.weight(1f)) {
-            if (dateTimestamp != null && pillAlpha > 0.01f) {
-                Box(
-                    modifier = Modifier
-                        .align(Alignment.TopCenter)
-                        .padding(top = 8.dp)
-                        .graphicsLayer { alpha = pillAlpha }
-                        .background(colors.surfaceElevated.copy(alpha = 0.9f), RoundedCornerShape(12.dp))
-                        .padding(horizontal = 10.dp, vertical = 4.dp),
-                ) {
-                    Text(
-                        text = formatDate(dateTimestamp),
-                        color = colors.textSecondary,
-                        style = BotForgeType.timestamp,
-                    )
-                }
-            }
             if (messages.isEmpty()) {
                 Column(
                     modifier = Modifier
@@ -193,16 +196,10 @@ fun ChatThread(
                     contentPadding = PaddingValues(horizontal = 12.dp, vertical = 12.dp),
                     verticalArrangement = Arrangement.spacedBy(0.dp),
                 ) {
-                    items(reversed, key = { it.id }) { message ->
-                        val index = messages.indexOfFirst { it.id == message.id }
-                        val previous = messages.getOrNull(index - 1)
-                        val next = messages.getOrNull(index + 1)
-                        val groupedWithPrevious = previous != null &&
-                            previous.role == message.role &&
-                            message.timestamp - previous.timestamp <= GROUP_WINDOW_MS
-                        val groupedWithNext = next != null &&
-                            next.role == message.role &&
-                            next.timestamp - message.timestamp <= GROUP_WINDOW_MS
+                    items(reversedRows, key = { it.message.id }) { row ->
+                        val message = row.message
+                        val groupedWithPrevious = !row.isFirstInGroup
+                        val groupedWithNext = !row.isLastInGroup
                         Box(
                             modifier = Modifier.fillMaxWidth(),
                             contentAlignment = if (message.role == UiRole.USER) Alignment.CenterEnd else Alignment.CenterStart,
@@ -238,7 +235,9 @@ fun ChatThread(
                         .padding(16.dp)
                         .scale(fabScale)
                         .size(44.dp)
-                        .background(colors.surfaceElevated, RoundedCornerShape(22.dp))
+                        .shadow(4.dp, CircleShape)
+                        .background(colors.surfaceElevated, CircleShape)
+                        .border(1.dp, colors.borderSubtle, CircleShape)
                         .clickable {
                             scope.launch { listState.animateScrollToItem(0) }
                         },
@@ -267,6 +266,44 @@ fun ChatThread(
                     }
                 }
             }
+            if (dateTimestamp != null && pillAlpha > 0.01f) {
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.TopCenter)
+                        .padding(top = 8.dp)
+                        .graphicsLayer { alpha = pillAlpha }
+                        .background(colors.surfaceElevated.copy(alpha = 0.9f), RoundedCornerShape(12.dp))
+                        .padding(horizontal = 10.dp, vertical = 4.dp),
+                ) {
+                    Text(
+                        text = formatDate(dateTimestamp),
+                        color = colors.textSecondary,
+                        style = BotForgeType.timestamp,
+                    )
+                }
+            }
+        }
+        store.snackbarMessage.value?.let { message ->
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 12.dp, vertical = 6.dp),
+                contentAlignment = Alignment.Center,
+            ) {
+                Snackbar(
+                    modifier = Modifier
+                        .widthIn(max = 420.dp)
+                        .clickable { vm.consumeSnackbar() },
+                    containerColor = colors.surfaceElevated,
+                    contentColor = colors.textPrimary,
+                ) {
+                    Text(
+                        text = message,
+                        color = colors.textPrimary,
+                        style = BotForgeType.threadPreview,
+                    )
+                }
+            }
         }
         Column(modifier = Modifier.fillMaxWidth()) {
             approvals.forEach { approval ->
@@ -276,7 +313,5 @@ fun ChatThread(
         }
     }
 }
-
-private const val GROUP_WINDOW_MS = 120_000L
 
 private const val PILL_IDLE_MS = 900L
